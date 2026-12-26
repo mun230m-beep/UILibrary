@@ -1,13 +1,36 @@
 --[[
-    Venice UI Library  v1.0
+    Venice UI Library  v1.1
     Roblox UI library with wave effects, stream-proof mode,
     flag persistence, themes, notifications and mobile support.
 
     Load:
-        local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/roblox-ui-library/main/UILibrary.lua"))()
+        local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/mun230m-beep/UILibrary/main/VeniceUILibrary"))()
 
     Toggle UI: LeftControl
 ]]
+
+-- patch: some executors expose datatypes as bare functions, which breaks X.new
+do
+    local ENV = (getfenv and getfenv()) or _G
+    local function patch(name)
+        local dt = ENV[name]
+        if dt == nil or type(dt) ~= "function" then return end
+        ENV[name] = setmetatable({}, {
+            __index = function(_, k)
+                if k == "new" then return dt end
+                local ok, v = pcall(function() return dt[k] end)
+                return ok and v or nil
+            end,
+            __call = function(_, ...) return dt(...) end
+        })
+    end
+    for _, name in ipairs({
+        "TweenInfo", "UDim2", "UDim", "Vector2", "Vector3",
+        "Color3", "ColorSequence", "NumberSequence", "Rect", "CFrame", "Random"
+    }) do
+        pcall(patch, name)
+    end
+end
 
 local Players            = game:GetService("Players")
 local TweenService       = game:GetService("TweenService")
@@ -57,8 +80,19 @@ local function New(class, props, children)
 end
 
 local function Tween(inst, props, time, style, dir)
-    local ti = TweenInfo_.new(time or 0.2, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out)
-    local t = TweenService:Create(inst, ti, props)
+    local ok, t = pcall(function()
+        return TweenService:Create(inst, TweenInfo_.new(
+            time or 0.2,
+            style or Enum.EasingStyle.Quad,
+            dir or Enum.EasingDirection.Out
+        ), props)
+    end)
+    if not ok or not t then
+        for k, v in pairs(props) do
+            pcall(function() inst[k] = v end)
+        end
+        return nil
+    end
     t:Play()
     return t
 end
@@ -324,7 +358,8 @@ end
 function Library:SetRainbow(on)
     self.Rainbow = on
     if not on then
-        self:ApplyTheme(self.Themes[self.ThemeName ~= "Rainbow" and self.ThemeName or "Dark"], self.ThemeName ~= "Rainbow" and self.ThemeName or "Dark")
+        local fallback = self.ThemeName ~= "Rainbow" and self.ThemeName or "Dark"
+        self:ApplyTheme(self.Themes[fallback], fallback)
     end
 end
 
@@ -383,7 +418,7 @@ function Library:LoadConfig(name)
 end
 
 function Library:ResetConfig()
-    for flag, setter in pairs(self.FlagSetters) do
+    for flag in pairs(self.FlagSetters) do
         self.Flags[flag] = nil
     end
     if hasFS then
@@ -443,7 +478,7 @@ function Library:Notify(opts)
         Parent = parent
     })
     Corner(toast, 12)
-    local st = Stroke(toast, self.Theme.Stroke, 1, 0.6)
+    Stroke(toast, self.Theme.Stroke, 1, 0.6)
     Shadow(toast, 0.6, 26)
     Gradient(toast, ColorSequence.new(self.Theme.SurfaceAlt, self.Theme.Surface), 90)
 
@@ -613,7 +648,7 @@ function Library:LoadingScreen(title, subtitle, duration)
         letters[#letters + 1] = ch
     end
 
-    local sub = New("TextLabel", {
+    New("TextLabel", {
         BackgroundTransparency = 1,
         Font = Enum.Font.Gotham,
         Text = subtitle or "Loading interface",
@@ -701,15 +736,13 @@ function Library:Init()
     end
     refreshScale()
 
-    local conn = workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshScale)
-    table.insert(self.Connections, conn)
-    local conn2 = workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    table.insert(self.Connections, workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshScale))
+    table.insert(self.Connections, workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
         if workspace.CurrentCamera then
             refreshScale()
             workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshScale)
         end
-    end)
-    table.insert(self.Connections, conn2)
+    end))
 
     -- overlay: FPS + PING
     local overlay = New("Frame", {
@@ -750,14 +783,10 @@ function Library:Init()
     self:Bind(fpsPill, "BackgroundColor3", "Surface")
     self:Bind(pingPill, "BackgroundColor3", "Surface")
 
-    fpsPill.Visible = true
-    pingPill.Visible = true
-
     local frames = 0
-    local fpsConn = RunService.RenderStepped:Connect(function()
+    table.insert(self.Connections, RunService.RenderStepped:Connect(function()
         frames += 1
-    end)
-    table.insert(self.Connections, fpsConn)
+    end))
 
     task.spawn(function()
         while self.Gui do
@@ -907,13 +936,12 @@ function Library:CreateWindow(title, opts)
         waveLetters[#waveLetters + 1] = l
     end
 
-    local waveConn = RunService.RenderStepped:Connect(function()
+    table.insert(self.Connections, RunService.RenderStepped:Connect(function()
         local t = tick() * 2.6
         for i, l in ipairs(waveLetters) do
             l.Position = UDim2.new(0, 0, 0, math.sin(t + i * 0.42) * 2.6)
         end
-    end)
-    table.insert(self.Connections, waveConn)
+    end))
 
     local liveBadge = New("Frame", {
         BackgroundColor3 = self.Theme.Danger,
@@ -1565,8 +1593,8 @@ function TabAPI(win, page)
             else
                 display.Text = selected or "Select..."
             end
-            display.TextColor3 = (multi and next(selected)) or (not multi and selected)
-                and Library.Theme.Accent or Library.Theme.TextDim
+            local hasValue = (multi and next(selected)) or (not multi and selected)
+            display.TextColor3 = hasValue and Library.Theme.Accent or Library.Theme.TextDim
         end
 
         local function toggleOpen(state)
@@ -1600,7 +1628,6 @@ function TabAPI(win, page)
                     Parent = panelList
                 })
                 Corner(ob, 6)
-                Pad(ob, 0)
                 New("UIPadding", { PaddingLeft = UDim.new(0, 8), Parent = ob })
                 local function sync()
                     local isSel = multi and selected[tostring(opt)] or (not multi and selected == tostring(opt))
@@ -1706,7 +1733,6 @@ function TabAPI(win, page)
         })
         Corner(box, 6)
         local boxStroke = Stroke(box, Library.Theme.Stroke, 1, 0.7)
-        Pad(box, 0)
         New("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), Parent = box })
 
         box.Focused:Connect(function()
@@ -1925,7 +1951,11 @@ function Library:BuildSettings(win)
         Text = "Save Config",
         Callback = function()
             local ok = self:SaveConfig()
-            self:Notify({ Title = ok and "Saved" or "Failed", Text = ok and "Settings stored." or "Executor lacks file access.", Type = ok and "Success" or "Error" })
+            self:Notify({
+                Title = ok and "Saved" or "Failed",
+                Text = ok and "Settings stored." or "Executor lacks file access.",
+                Type = ok and "Success" or "Error"
+            })
         end
     })
 
@@ -1933,7 +1963,11 @@ function Library:BuildSettings(win)
         Text = "Load Config",
         Callback = function()
             local ok = self:LoadConfig()
-            self:Notify({ Title = ok and "Loaded" or "Failed", Text = ok and "Settings restored." or "No config found.", Type = ok and "Success" or "Warning" })
+            self:Notify({
+                Title = ok and "Loaded" or "Failed",
+                Text = ok and "Settings restored." or "No config found.",
+                Type = ok and "Success" or "Warning"
+            })
         end
     })
 
