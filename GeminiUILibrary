@@ -1,0 +1,1206 @@
+-- // Modern Roblox UI Library (GitHub / Loadstring Ready)
+-- // Features: Wave Effect, Loading Screen, Stream-Proof, Config Flags, FPS/Ping, NameTag, Rainbow Theme, PC/Mobile Responsive
+
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local Stats = game:GetService("Stats")
+
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+
+local UILibrary = {
+    Flags = {},
+    Theme = "Dark",
+    RainbowEnabled = false,
+    StreamProof = false,
+    ToggleKey = Enum.KeyCode.LeftControl,
+    ConfigFile = "ModernUILib_Config.json",
+    Connections = {},
+    ThemedObjects = {},
+    NameTag = {
+        Enabled = false,
+        Text = "VIP Player",
+        Color = Color3.fromRGB(0, 170, 255),
+        Size = 18
+    }
+}
+
+-- // Themes
+local Themes = {
+    Dark = {
+        Main = Color3.fromRGB(18, 18, 24),
+        Secondary = Color3.fromRGB(26, 26, 35),
+        Element = Color3.fromRGB(34, 34, 46),
+        Accent = Color3.fromRGB(98, 114, 255),
+        Accent2 = Color3.fromRGB(168, 85, 247),
+        Text = Color3.fromRGB(240, 240, 248),
+        SubText = Color3.fromRGB(160, 160, 180),
+        Stroke = Color3.fromRGB(55, 55, 72)
+    },
+    Midnight = {
+        Main = Color3.fromRGB(10, 14, 26),
+        Secondary = Color3.fromRGB(16, 22, 38),
+        Element = Color3.fromRGB(24, 32, 54),
+        Accent = Color3.fromRGB(0, 212, 255),
+        Accent2 = Color3.fromRGB(0, 119, 255),
+        Text = Color3.fromRGB(235, 245, 255),
+        SubText = Color3.fromRGB(140, 165, 200),
+        Stroke = Color3.fromRGB(40, 60, 95)
+    },
+    Emerald = {
+        Main = Color3.fromRGB(14, 22, 18),
+        Secondary = Color3.fromRGB(20, 32, 26),
+        Element = Color3.fromRGB(28, 44, 36),
+        Accent = Color3.fromRGB(46, 204, 113),
+        Accent2 = Color3.fromRGB(26, 188, 156),
+        Text = Color3.fromRGB(235, 250, 242),
+        SubText = Color3.fromRGB(145, 185, 165),
+        Stroke = Color3.fromRGB(42, 72, 56)
+    },
+    Crimson = {
+        Main = Color3.fromRGB(22, 14, 16),
+        Secondary = Color3.fromRGB(32, 20, 24),
+        Element = Color3.fromRGB(45, 28, 33),
+        Accent = Color3.fromRGB(255, 71, 87),
+        Accent2 = Color3.fromRGB(255, 127, 80),
+        Text = Color3.fromRGB(255, 240, 242),
+        SubText = Color3.fromRGB(190, 150, 158),
+        Stroke = Color3.fromRGB(78, 42, 50)
+    }
+}
+
+local function GetTheme()
+    return Themes[UILibrary.Theme] or Themes.Dark
+end
+
+-- // Safe GUI Parent (Stream-Proof friendly)
+local function GetGuiParent()
+    if typeof(gethui) == "function" then
+        return gethui()
+    elseif game:GetService("CoreGui") then
+        local ok, res = pcall(function() return game:GetService("CoreGui") end)
+        if ok and res then return res end
+    end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+-- // Utility Functions
+local function Create(class, props)
+    local inst = Instance.new(class)
+    for k, v in pairs(props or {}) do
+        if k ~= "Parent" then
+            inst[k] = v
+        end
+    end
+    if props and props.Parent then
+        inst.Parent = props.Parent
+    end
+    return inst
+end
+
+local function Tween(obj, info, props)
+    local t = TweenService:Create(obj, info, props)
+    t:Play()
+    return t
+end
+
+local function AddCorner(parent, radius)
+    return Create("UICorner", {CornerRadius = UDim.new(0, radius or 8), Parent = parent})
+end
+
+local function AddStroke(parent, color, thickness, transparency)
+    return Create("UIStroke", {
+        Color = color or GetTheme().Stroke,
+        Thickness = thickness or 1,
+        Transparency = transparency or 0,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        Parent = parent
+    })
+end
+
+local function AddShadow(parent)
+    return Create("ImageLabel", {
+        Name = "Shadow",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 4),
+        Size = UDim2.new(1, 32, 1, 32),
+        BackgroundTransparency = 1,
+        Image = "rbxassetid://6015897843",
+        ImageColor3 = Color3.new(0, 0, 0),
+        ImageTransparency = 0.45,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = Rect.new(49, 49, 450, 450),
+        ZIndex = parent.ZIndex - 1,
+        Parent = parent
+    })
+end
+
+-- // Ripple Effect on Click
+local function CreateRipple(button)
+    button.ClipsDescendants = true
+    local circle = Create("Frame", {
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+        BackgroundTransparency = 0.7,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 0),
+        Size = UDim2.new(0, 0, 0, 0),
+        ZIndex = button.ZIndex + 1,
+        Parent = button
+    })
+    AddCorner(circle, 999)
+    local size = math.max(button.AbsoluteSize.X, button.AbsoluteSize.Y) * 1.6
+    Tween(circle, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Size = UDim2.new(0, size, 0, size),
+        BackgroundTransparency = 1
+    }).Completed:Connect(function()
+        circle:Destroy()
+    end)
+end
+
+-- // Save / Load Config
+function UILibrary:SaveConfig()
+    if typeof(writefile) == "function" then
+        local data = {}
+        for k, v in pairs(self.Flags) do
+            if typeof(v) == "Color3" then
+                data[k] = {R = v.R, G = v.G, B = v.B, _type = "Color3"}
+            elseif typeof(v) == "EnumItem" then
+                data[k] = {Name = v.Name, _type = "Enum"}
+            else
+                data[k] = v
+            end
+        end
+        pcall(function()
+            writefile(self.ConfigFile, HttpService:JSONEncode(data))
+        end)
+    end
+end
+
+function UILibrary:LoadConfig()
+    if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile(self.ConfigFile) then
+        local ok, content = pcall(function() return readfile(self.ConfigFile) end)
+        if ok and content then
+            local decoded = HttpService:JSONDecode(content)
+            for k, v in pairs(decoded) do
+                if type(v) == "table" and v._type == "Color3" then
+                    self.Flags[k] = Color3.new(v.R, v.G, v.B)
+                elseif type(v) == "table" and v._type == "Enum" then
+                    self.Flags[k] = Enum.KeyCode[v.Name] or Enum.KeyCode.LeftControl
+                else
+                    self.Flags[k] = v
+                end
+            end
+        end
+    end
+end
+
+-- // Name Tag Overhead Manager
+local currentBillboard = nil
+function UILibrary:UpdateNameTag()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local head = char:FindFirstChild("Head")
+    if not head then return end
+
+    if currentBillboard then
+        currentBillboard:Destroy()
+        currentBillboard = nil
+    end
+
+    if not self.NameTag.Enabled then return end
+
+    local bb = Create("BillboardGui", {
+        Name = "UILib_NameTag",
+        Adornee = head,
+        Size = UDim2.new(0, 220, 0, 50),
+        StudsOffset = Vector3.new(0, 2.5, 0),
+        AlwaysOnTop = true,
+        Parent = head
+    })
+
+    local label = Create("TextLabel", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Text = self.NameTag.Text,
+        TextColor3 = self.NameTag.Color,
+        TextSize = self.NameTag.Size,
+        Font = Enum.Font.GothamBold,
+        TextStrokeTransparency = 0.25,
+        Parent = bb
+    })
+    currentBillboard = bb
+end
+
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.8)
+    UILibrary:UpdateNameTag()
+end)
+
+-- // Main Window Constructor
+function UILibrary:CreateWindow(title, options)
+    options = options or {}
+    local winSize = options.Size or {X = 620, Y = 420}
+    local showLoading = options.LoadingScreen ~= false
+
+    local ScreenGui = Create("ScreenGui", {
+        Name = "ModernUILibrary",
+        ResetOnSpawn = false,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        IgnoreGuiInset = true,
+        Parent = GetGuiParent()
+    })
+
+    -- Responsive Scaling for Mobile / PC
+    local UIScale = Create("UIScale", {Parent = ScreenGui})
+    local function UpdateScale()
+        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+        if vp.X < 750 or vp.Y < 500 then
+            UIScale.Scale = math.clamp(vp.X / 760, 0.58, 0.88)
+        else
+            UIScale.Scale = 1
+        end
+    end
+    UpdateScale()
+    workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(UpdateScale)
+
+    -- // Loading Screen
+    if showLoading then
+        local Loader = Create("Frame", {
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundColor3 = GetTheme().Main,
+            ZIndex = 100,
+            Parent = ScreenGui
+        })
+        local LoadCard = Create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0.5, 0),
+            Size = UDim2.new(0, 320, 0, 140),
+            BackgroundColor3 = GetTheme().Secondary,
+            ZIndex = 101,
+            Parent = Loader
+        })
+        AddCorner(LoadCard, 14)
+        AddStroke(LoadCard, GetTheme().Accent, 1.5, 0.3)
+
+        local LoadTitle = Create("TextLabel", {
+            Position = UDim2.new(0, 0, 0, 22),
+            Size = UDim2.new(1, 0, 0, 30),
+            BackgroundTransparency = 1,
+            Text = title or "UI Library",
+            TextColor3 = GetTheme().Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 20,
+            ZIndex = 102,
+            Parent = LoadCard
+        })
+        local LoadStatus = Create("TextLabel", {
+            Position = UDim2.new(0, 0, 0, 56),
+            Size = UDim2.new(1, 0, 0, 20),
+            BackgroundTransparency = 1,
+            Text = "Loading components...",
+            TextColor3 = GetTheme().SubText,
+            Font = Enum.Font.Gotham,
+            TextSize = 13,
+            ZIndex = 102,
+            Parent = LoadCard
+        })
+        local BarBg = Create("Frame", {
+            Position = UDim2.new(0.1, 0, 0, 92),
+            Size = UDim2.new(0.8, 0, 0, 8),
+            BackgroundColor3 = GetTheme().Element,
+            ZIndex = 102,
+            Parent = LoadCard
+        })
+        AddCorner(BarBg, 99)
+        local BarFill = Create("Frame", {
+            Size = UDim2.new(0, 0, 1, 0),
+            BackgroundColor3 = GetTheme().Accent,
+            ZIndex = 103,
+            Parent = BarBg
+        })
+        AddCorner(BarFill, 99)
+
+        Tween(BarFill, TweenInfo.new(0.7, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {Size = UDim2.new(1, 0, 1, 0)})
+        task.wait(0.85)
+        LoadStatus.Text = "Ready!"
+        task.wait(0.25)
+        Tween(Loader, TweenInfo.new(0.4), {BackgroundTransparency = 1})
+        Tween(LoadCard, TweenInfo.new(0.35), {BackgroundTransparency = 1, Size = UDim2.new(0, 350, 0, 155)})
+        LoadTitle.TextTransparency = 1
+        LoadStatus.TextTransparency = 1
+        BarBg.Visible = false
+        task.wait(0.4)
+        Loader:Destroy()
+    end
+
+    -- // Top FPS & Ping Counter
+    local StatsBar = Create("Frame", {
+        Name = "StatsBar",
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, 12),
+        Size = UDim2.new(0, 210, 0, 30),
+        BackgroundColor3 = GetTheme().Secondary,
+        BackgroundTransparency = 0.15,
+        Visible = true,
+        ZIndex = 50,
+        Parent = ScreenGui
+    })
+    AddCorner(StatsBar, 10)
+    local StatsStroke = AddStroke(StatsBar, GetTheme().Accent, 1, 0.35)
+    local StatsText = Create("TextLabel", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Text = "FPS: 60  |  PING: 0 ms",
+        TextColor3 = GetTheme().Text,
+        Font = Enum.Font.GothamSemibold,
+        TextSize = 12,
+        ZIndex = 51,
+        Parent = StatsBar
+    })
+
+    local frames = 0
+    local lastTime = tick()
+    table.insert(self.Connections, RunService.RenderStepped:Connect(function()
+        frames += 1
+        local now = tick()
+        if now - lastTime >= 0.5 then
+            local fps = math.floor(frames / (now - lastTime))
+            frames = 0
+            lastTime = now
+            local ping = 0
+            pcall(function()
+                ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+            end)
+            StatsText.Text = string.format("FPS: %d  |  PING: %d ms", fps, ping)
+        end
+    end))
+
+    -- // Notification Holder
+    local NotifHolder = Create("Frame", {
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, -20, 1, -20),
+        Size = UDim2.new(0, 280, 1, -40),
+        BackgroundTransparency = 1,
+        ZIndex = 90,
+        Parent = ScreenGui
+    })
+    Create("UIListLayout", {
+        VerticalAlignment = Enum.VerticalAlignment.Bottom,
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+        Padding = UDim.new(0, 8),
+        Parent = NotifHolder
+    })
+
+    function UILibrary:Notify(cfg)
+        cfg = cfg or {}
+        local nTitle = cfg.Title or "Notification"
+        local nContent = cfg.Content or ""
+        local nDuration = cfg.Duration or 3.5
+
+        local Card = Create("Frame", {
+            Size = UDim2.new(1, 0, 0, 62),
+            BackgroundColor3 = GetTheme().Secondary,
+            Position = UDim2.new(1, 50, 0, 0),
+            ZIndex = 91,
+            Parent = NotifHolder
+        })
+        AddCorner(Card, 10)
+        AddStroke(Card, GetTheme().Accent, 1, 0.25)
+
+        local AccentBar = Create("Frame", {
+            Size = UDim2.new(0, 4, 1, -16),
+            Position = UDim2.new(0, 8, 0, 8),
+            BackgroundColor3 = GetTheme().Accent,
+            ZIndex = 92,
+            Parent = Card
+        })
+        AddCorner(AccentBar, 99)
+
+        Create("TextLabel", {
+            Position = UDim2.new(0, 20, 0, 8),
+            Size = UDim2.new(1, -28, 0, 18),
+            BackgroundTransparency = 1,
+            Text = nTitle,
+            TextColor3 = GetTheme().Text,
+            Font = Enum.Font.GothamBold,
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            ZIndex = 92,
+            Parent = Card
+        })
+        Create("TextLabel", {
+            Position = UDim2.new(0, 20, 0, 28),
+            Size = UDim2.new(1, -28, 0, 26),
+            BackgroundTransparency = 1,
+            Text = nContent,
+            TextColor3 = GetTheme().SubText,
+            Font = Enum.Font.Gotham,
+            TextSize = 12,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            ZIndex = 92,
+            Parent = Card
+        })
+
+        Tween(Card, TweenInfo.new(0.3, Enum.EasingStyle.Back), {Size = UDim2.new(1, 0, 0, 62)})
+        task.delay(nDuration, function()
+            Tween(Card, TweenInfo.new(0.25), {BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0)})
+            task.wait(0.25)
+            Card:Destroy()
+        end)
+    end
+
+    -- // Main Frame
+    local MainFrame = Create("Frame", {
+        Name = "MainFrame",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 0),
+        Size = UDim2.new(0, winSize.X, 0, winSize.Y),
+        BackgroundColor3 = GetTheme().Main,
+        ClipsDescendants = true,
+        ZIndex = 2,
+        Parent = ScreenGui
+    })
+    AddCorner(MainFrame, 14)
+    local MainStroke = AddStroke(MainFrame, GetTheme().Stroke, 1.2)
+    AddShadow(MainFrame)
+
+    -- Subtle Floating / Breathing Animation
+    local baseY = 0.5
+    local floatOffset = 0
+    local isDragging = false
+    task.spawn(function()
+        local t = 0
+        while ScreenGui.Parent do
+            t += 0.03
+            if not isDragging and MainFrame.Visible then
+                floatOffset = math.sin(t) * 2
+            end
+            task.wait(0.03)
+        end
+    end)
+
+    -- // Header with Dynamic Wave Effect
+    local Header = Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 48),
+        BackgroundColor3 = GetTheme().Secondary,
+        ClipsDescendants = true,
+        ZIndex = 3,
+        Parent = MainFrame
+    })
+    AddCorner(Header, 14)
+
+    -- Animated Wave Gradient Overlay
+    local WaveBar = Create("Frame", {
+        Size = UDim2.new(2, 0, 0, 3),
+        Position = UDim2.new(-1, 0, 1, -3),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        ZIndex = 4,
+        Parent = Header
+    })
+    local WaveGradient = Create("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, GetTheme().Accent),
+            ColorSequenceKeypoint.new(0.5, GetTheme().Accent2),
+            ColorSequenceKeypoint.new(1, GetTheme().Accent)
+        }),
+        Parent = WaveBar
+    })
+
+    task.spawn(function()
+        while ScreenGui.Parent do
+            local tw = Tween(WaveBar, TweenInfo.new(2.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+                Position = UDim2.new(0, 0, 1, -3)
+            })
+            tw.Completed:Wait()
+            WaveBar.Position = UDim2.new(-1, 0, 1, -3)
+        end
+    end)
+
+    local TitleLabel = Create("TextLabel", {
+        Position = UDim2.new(0, 16, 0, 0),
+        Size = UDim2.new(1, -120, 1, 0),
+        BackgroundTransparency = 1,
+        Text = title or "My Script",
+        TextColor3 = GetTheme().Text,
+        Font = Enum.Font.GothamBold,
+        TextSize = 16,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 4,
+        Parent = Header
+    })
+
+    -- Close / Minimize Button
+    local MinBtn = Create("TextButton", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -14, 0.5, 0),
+        Size = UDim2.new(0, 28, 0, 28),
+        BackgroundColor3 = GetTheme().Element,
+        Text = "–",
+        TextColor3 = GetTheme().Text,
+        Font = Enum.Font.GothamBold,
+        TextSize = 16,
+        ZIndex = 4,
+        Parent = Header
+    })
+    AddCorner(MinBtn, 8)
+    MinBtn.MouseButton1Click:Connect(function()
+        MainFrame.Visible = false
+    end)
+
+    -- Dragging Support (PC + Mobile Touch)
+    local dragStart, startPos
+    Header.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            isDragging = true
+            dragStart = input.Position
+            startPos = MainFrame.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    isDragging = false
+                end
+            end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if isDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+
+    -- Toggle UI Visibility with LeftControl (or custom key)
+    UserInputService.InputBegan:Connect(function(input, gpe)
+        if not gpe and input.KeyCode == self.ToggleKey then
+            MainFrame.Visible = not MainFrame.Visible
+        end
+    end)
+
+    -- // Sidebar (Tabs)
+    local Sidebar = Create("ScrollingFrame", {
+        Position = UDim2.new(0, 10, 0, 58),
+        Size = UDim2.new(0, 150, 1, -68),
+        BackgroundColor3 = GetTheme().Secondary,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 2,
+        ZIndex = 3,
+        Parent = MainFrame
+    })
+    AddCorner(Sidebar, 10)
+    Create("UIListLayout", {
+        Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Parent = Sidebar
+    })
+    Create("UIPadding", {
+        PaddingTop = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 8),
+        PaddingRight = UDim.new(0, 8),
+        PaddingBottom = UDim.new(0, 8),
+        Parent = Sidebar
+    })
+
+    -- // Content Area
+    local ContentArea = Create("Frame", {
+        Position = UDim2.new(0, 170, 0, 58),
+        Size = UDim2.new(1, -180, 1, -68),
+        BackgroundTransparency = 1,
+        ZIndex = 3,
+        Parent = MainFrame
+    })
+
+    -- // Rainbow UI Loop
+    task.spawn(function()
+        local hue = 0
+        while ScreenGui.Parent do
+            if self.RainbowEnabled then
+                hue = (hue + 0.004) % 1
+                local c = Color3.fromHSV(hue, 0.78, 1)
+                local c2 = Color3.fromHSV((hue + 0.12) % 1, 0.78, 1)
+                WaveGradient.Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, c),
+                    ColorSequenceKeypoint.new(0.5, c2),
+                    ColorSequenceKeypoint.new(1, c)
+                })
+                StatsStroke.Color = c
+                MainStroke.Color = c
+            end
+            task.wait(0.03)
+        end
+    end)
+
+    -- // Window Object
+    local WindowObj = {Tabs = {}, ActiveTab = nil}
+
+    function WindowObj:CreateTab(tabName, icon)
+        local TabBtn = Create("TextButton", {
+            Size = UDim2.new(1, 0, 0, 36),
+            BackgroundColor3 = GetTheme().Element,
+            BackgroundTransparency = 0.6,
+            Text = (icon and (icon .. "  ") or "") .. tabName,
+            TextColor3 = GetTheme().SubText,
+            Font = Enum.Font.GothamSemibold,
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            ZIndex = 4,
+            Parent = Sidebar
+        })
+        AddCorner(TabBtn, 8)
+        Create("UIPadding", {PaddingLeft = UDim.new(0, 10), Parent = TabBtn})
+
+        local TabPage = Create("ScrollingFrame", {
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 3,
+            Visible = false,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ZIndex = 4,
+            Parent = ContentArea
+        })
+        Create("UIListLayout", {
+            Padding = UDim.new(0, 8),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Parent = TabPage
+        })
+        Create("UIPadding", {PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 10), Parent = TabPage})
+
+        local function Activate()
+            for _, t in ipairs(WindowObj.Tabs) do
+                t.Page.Visible = false
+                Tween(t.Btn, TweenInfo.new(0.2), {BackgroundTransparency = 0.6, TextColor3 = GetTheme().SubText})
+            end
+            TabPage.Visible = true
+            Tween(TabBtn, TweenInfo.new(0.2), {BackgroundTransparency = 0, TextColor3 = GetTheme().Text})
+            WindowObj.ActiveTab = TabPage
+        end
+
+        TabBtn.MouseButton1Click:Connect(function()
+            CreateRipple(TabBtn)
+            Activate()
+        end)
+
+        table.insert(WindowObj.Tabs, {Btn = TabBtn, Page = TabPage})
+        if #WindowObj.Tabs == 1 then
+            Activate()
+        end
+
+        -- // Tab Elements API
+        local TabObj = {}
+
+        function TabObj:AddSection(text)
+            local sec = Create("TextLabel", {
+                Size = UDim2.new(1, 0, 0, 26),
+                BackgroundTransparency = 1,
+                Text = "  " .. string.upper(text),
+                TextColor3 = GetTheme().Accent,
+                Font = Enum.Font.GothamBold,
+                TextSize = 11,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 5,
+                Parent = TabPage
+            })
+            return sec
+        end
+
+        function TabObj:AddLabel(text, color)
+            local lbl = Create("TextLabel", {
+                Size = UDim2.new(1, 0, 0, 24),
+                BackgroundTransparency = 1,
+                Text = text,
+                TextColor3 = color or GetTheme().Text,
+                Font = Enum.Font.Gotham,
+                TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextWrapped = true,
+                ZIndex = 5,
+                Parent = TabPage
+            })
+            return lbl
+        end
+
+        function TabObj:AddButton(cfg)
+            cfg = cfg or {}
+            local btn = Create("TextButton", {
+                Size = UDim2.new(1, 0, 0, 40),
+                BackgroundColor3 = GetTheme().Element,
+                Text = cfg.Text or "Button",
+                TextColor3 = GetTheme().Text,
+                Font = Enum.Font.GothamSemibold,
+                TextSize = 13,
+                ZIndex = 5,
+                Parent = TabPage
+            })
+            AddCorner(btn, 9)
+            AddStroke(btn, GetTheme().Stroke, 1)
+
+            btn.MouseEnter:Connect(function()
+                Tween(btn, TweenInfo.new(0.15), {BackgroundColor3 = GetTheme().Accent})
+            end)
+            btn.MouseLeave:Connect(function()
+                Tween(btn, TweenInfo.new(0.15), {BackgroundColor3 = GetTheme().Element})
+            end)
+            btn.MouseButton1Click:Connect(function()
+                CreateRipple(btn)
+                if cfg.Callback then
+                    pcall(cfg.Callback)
+                end
+            end)
+            return btn
+        end
+
+        function TabObj:AddToggle(cfg)
+            cfg = cfg or {}
+            local state = cfg.Default or false
+            if cfg.Flag then
+                if UILibrary.Flags[cfg.Flag] ~= nil then state = UILibrary.Flags[cfg.Flag] end
+                UILibrary.Flags[cfg.Flag] = state
+            end
+
+            local Frame = Create("TextButton", {
+                Size = UDim2.new(1, 0, 0, 40),
+                BackgroundColor3 = GetTheme().Element,
+                Text = "",
+                ZIndex = 5,
+                Parent = TabPage
+            })
+            AddCorner(Frame, 9)
+            AddStroke(Frame, GetTheme().Stroke, 1)
+
+            Create("TextLabel", {
+                Position = UDim2.new(0, 12, 0, 0),
+                Size = UDim2.new(1, -70, 1, 0),
+                BackgroundTransparency = 1,
+                Text = cfg.Text or "Toggle",
+                TextColor3 = GetTheme().Text,
+                Font = Enum.Font.GothamSemibold,
+                TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 6,
+                Parent = Frame
+            })
+
+            local SwitchBg = Create("Frame", {
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -12, 0.5, 0),
+                Size = UDim2.new(0, 42, 0, 22),
+                BackgroundColor3 = state and GetTheme().Accent or GetTheme().Main,
+                ZIndex = 6,
+                Parent = Frame
+            })
+            AddCorner(SwitchBg, 99)
+
+            local Knob = Create("Frame", {
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = state and UDim2.new(1, -20, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
+                Size = UDim2.new(0, 18, 0, 18),
+                BackgroundColor3 = Color3.new(1, 1, 1),
+                ZIndex = 7,
+                Parent = SwitchBg
+            })
+            AddCorner(Knob, 99)
+
+            local function SetState(val)
+                state = val
+                if cfg.Flag then UILibrary.Flags[cfg.Flag] = state end
+                Tween(SwitchBg, TweenInfo.new(0.2), {BackgroundColor3 = state and GetTheme().Accent or GetTheme().Main})
+                Tween(Knob, TweenInfo.new(0.2, Enum.EasingStyle.Back), {
+                    Position = state and UDim2.new(1, -20, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
+                })
+                if cfg.Callback then pcall(cfg.Callback, state) end
+            end
+
+            Frame.MouseButton1Click:Connect(function()
+                SetState(not state)
+            end)
+            return {Set = SetState}
+        end
+
+        function TabObj:AddSlider(cfg)
+            cfg = cfg or {}
+            local min = cfg.Min or 0
+            local max = cfg.Max or 100
+            local val = cfg.Default or min
+            if cfg.Flag and UILibrary.Flags[cfg.Flag] ~= nil then
+                val = UILibrary.Flags[cfg.Flag]
+            end
+
+            local Frame = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 52),
+                BackgroundColor3 = GetTheme().Element,
+                ZIndex = 5,
+                Parent = TabPage
+            })
+            AddCorner(Frame, 9)
+            AddStroke(Frame, GetTheme().Stroke, 1)
+
+            local Lbl = Create("TextLabel", {
+                Position = UDim2.new(0, 12, 0, 6),
+                Size = UDim2.new(1, -80, 0, 18),
+                BackgroundTransparency = 1,
+                Text = cfg.Text or "Slider",
+                TextColor3 = GetTheme().Text,
+                Font = Enum.Font.GothamSemibold,
+                TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 6,
+                Parent = Frame
+            })
+            local ValLbl = Create("TextLabel", {
+                Position = UDim2.new(1, -70, 0, 6),
+                Size = UDim2.new(0, 58, 0, 18),
+                BackgroundTransparency = 1,
+                Text = tostring(val),
+                TextColor3 = GetTheme().Accent,
+                Font = Enum.Font.GothamBold,
+                TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                ZIndex = 6,
+                Parent = Frame
+            })
+            local Bar = Create("TextButton", {
+                Position = UDim2.new(0, 12, 0, 32),
+                Size = UDim2.new(1, -24, 0, 8),
+                BackgroundColor3 = GetTheme().Main,
+                Text = "",
+                ZIndex = 6,
+                Parent = Frame
+            })
+            AddCorner(Bar, 99)
+            local Fill = Create("Frame", {
+                Size = UDim2.new(math.clamp((val - min) / (max - min), 0, 1), 0, 1, 0),
+                BackgroundColor3 = GetTheme().Accent,
+                ZIndex = 7,
+                Parent = Bar
+            })
+            AddCorner(Fill, 99)
+
+            local sliding = false
+            local function UpdateSlider(input)
+                local rel = math.clamp((input.Position.X - Bar.AbsolutePosition.X) / Bar.AbsoluteSize.X, 0, 1)
+                val = math.floor(min + (max - min) * rel)
+                Fill.Size = UDim2.new(rel, 0, 1, 0)
+                ValLbl.Text = tostring(val)
+                if cfg.Flag then UILibrary.Flags[cfg.Flag] = val end
+                if cfg.Callback then pcall(cfg.Callback, val) end
+            end
+
+            Bar.InputBegan:Connect(function(i)
+                if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                    sliding = true
+                    UpdateSlider(i)
+                end
+            end)
+            UserInputService.InputEnded:Connect(function(i)
+                if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                    sliding = false
+                end
+            end)
+            UserInputService.InputChanged:Connect(function(i)
+                if sliding and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+                    UpdateSlider(i)
+                end
+            end)
+            return Frame
+        end
+
+        function TabObj:AddTextBox(cfg)
+            cfg = cfg or {}
+            local Frame = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 42),
+                BackgroundColor3 = GetTheme().Element,
+                ZIndex = 5,
+                Parent = TabPage
+            })
+            AddCorner(Frame, 9)
+            AddStroke(Frame, GetTheme().Stroke, 1)
+
+            Create("TextLabel", {
+                Position = UDim2.new(0, 12, 0, 0),
+                Size = UDim2.new(0.45, 0, 1, 0),
+                BackgroundTransparency = 1,
+                Text = cfg.Text or "Input",
+                TextColor3 = GetTheme().Text,
+                Font = Enum.Font.GothamSemibold,
+                TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 6,
+                Parent = Frame
+            })
+            local Box = Create("TextBox", {
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -10, 0.5, 0),
+                Size = UDim2.new(0.5, -10, 0, 26),
+                BackgroundColor3 = GetTheme().Main,
+                Text = cfg.Default or "",
+                PlaceholderText = cfg.Placeholder or "Type here...",
+                TextColor3 = GetTheme().Text,
+                PlaceholderColor3 = GetTheme().SubText,
+                Font = Enum.Font.Gotham,
+                TextSize = 12,
+                ClearTextOnFocus = false,
+                ZIndex = 6,
+                Parent = Frame
+            })
+            AddCorner(Box, 6)
+            Box.FocusLost:Connect(function()
+                if cfg.Flag then UILibrary.Flags[cfg.Flag] = Box.Text end
+                if cfg.Callback then pcall(cfg.Callback, Box.Text) end
+            end)
+            return Box
+        end
+
+        function TabObj:AddDropdown(cfg)
+            cfg = cfg or {}
+            local optionsList = cfg.Options or {}
+            local open = false
+            local selected = cfg.Default or optionsList[1] or "None"
+
+            local Frame = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 40),
+                BackgroundColor3 = GetTheme().Element,
+                ClipsDescendants = true,
+                ZIndex = 5,
+                Parent = TabPage
+            })
+            AddCorner(Frame, 9)
+            AddStroke(Frame, GetTheme().Stroke, 1)
+
+            local Btn = Create("TextButton", {
+                Size = UDim2.new(1, 0, 0, 40),
+                BackgroundTransparency = 1,
+                Text = "",
+                ZIndex = 6,
+                Parent = Frame
+            })
+            Create("TextLabel", {
+                Position = UDim2.new(0, 12, 0, 0),
+                Size = UDim2.new(0.6, 0, 1, 0),
+                BackgroundTransparency = 1,
+                Text = cfg.Text or "Dropdown",
+                TextColor3 = GetTheme().Text,
+                Font = Enum.Font.GothamSemibold,
+                TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 6,
+                Parent = Btn
+            })
+            local SelLbl = Create("TextLabel", {
+                Position = UDim2.new(0.6, 0, 0, 0),
+                Size = UDim2.new(0.4, -12, 1, 0),
+                BackgroundTransparency = 1,
+                Text = selected .. " ▾",
+                TextColor3 = GetTheme().Accent,
+                Font = Enum.Font.GothamBold,
+                TextSize = 12,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                ZIndex = 6,
+                Parent = Btn
+            })
+
+            local ListHolder = Create("Frame", {
+                Position = UDim2.new(0, 8, 0, 42),
+                Size = UDim2.new(1, -16, 0, #optionsList * 30),
+                BackgroundTransparency = 1,
+                ZIndex = 6,
+                Parent = Frame
+            })
+            Create("UIListLayout", {Padding = UDim.new(0, 4), Parent = ListHolder})
+
+            for _, opt in ipairs(optionsList) do
+                local OptBtn = Create("TextButton", {
+                    Size = UDim2.new(1, 0, 0, 26),
+                    BackgroundColor3 = GetTheme().Main,
+                    Text = opt,
+                    TextColor3 = GetTheme().Text,
+                    Font = Enum.Font.Gotham,
+                    TextSize = 12,
+                    ZIndex = 7,
+                    Parent = ListHolder
+                })
+                AddCorner(OptBtn, 6)
+                OptBtn.MouseButton1Click:Connect(function()
+                    selected = opt
+                    SelLbl.Text = opt .. " ▾"
+                    open = false
+                    Tween(Frame, TweenInfo.new(0.2), {Size = UDim2.new(1, 0, 0, 40)})
+                    if cfg.Flag then UILibrary.Flags[cfg.Flag] = opt end
+                    if cfg.Callback then pcall(cfg.Callback, opt) end
+                end)
+            end
+
+            Btn.MouseButton1Click:Connect(function()
+                open = not open
+                local targetH = open and (48 + (#optionsList * 30)) or 40
+                Tween(Frame, TweenInfo.new(0.22, Enum.EasingStyle.Quart), {Size = UDim2.new(1, 0, 0, targetH)})
+            end)
+            return Frame
+        end
+
+        function TabObj:AddKeybind(cfg)
+            cfg = cfg or {}
+            local currentKey = cfg.Default or Enum.KeyCode.E
+            local listening = false
+
+            local Frame = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 40),
+                BackgroundColor3 = GetTheme().Element,
+                ZIndex = 5,
+                Parent = TabPage
+            })
+            AddCorner(Frame, 9)
+            AddStroke(Frame, GetTheme().Stroke, 1)
+
+            Create("TextLabel", {
+                Position = UDim2.new(0, 12, 0, 0),
+                Size = UDim2.new(1, -110, 1, 0),
+                BackgroundTransparency = 1,
+                Text = cfg.Text or "Keybind",
+                TextColor3 = GetTheme().Text,
+                Font = Enum.Font.GothamSemibold,
+                TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                ZIndex = 6,
+                Parent = Frame
+            })
+            local KeyBtn = Create("TextButton", {
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -10, 0.5, 0),
+                Size = UDim2.new(0, 86, 0, 26),
+                BackgroundColor3 = GetTheme().Main,
+                Text = currentKey.Name,
+                TextColor3 = GetTheme().Accent,
+                Font = Enum.Font.GothamBold,
+                TextSize = 12,
+                ZIndex = 6,
+                Parent = Frame
+            })
+            AddCorner(KeyBtn, 6)
+
+            KeyBtn.MouseButton1Click:Connect(function()
+                listening = true
+                KeyBtn.Text = "..."
+            end)
+            UserInputService.InputBegan:Connect(function(input, gpe)
+                if listening and input.UserInputType == Enum.UserInputType.Keyboard then
+                    currentKey = input.KeyCode
+                    KeyBtn.Text = currentKey.Name
+                    listening = false
+                    if cfg.Callback then pcall(cfg.Callback, currentKey) end
+                elseif not gpe and input.KeyCode == currentKey and cfg.OnPress then
+                    pcall(cfg.OnPress)
+                end
+            end)
+            return Frame
+        end
+
+        return TabObj
+    end
+
+    -- // Built-in Settings Tab (FPS/Ping, Stream-Proof, Name Tag, Themes, Rainbow)
+    local SettingsTab = WindowObj:CreateTab("Settings", "⚙️")
+    SettingsTab:AddSection("Display & Privacy")
+    SettingsTab:AddToggle({
+        Text = "Show FPS & Ping Counter",
+        Default = true,
+        Flag = "ShowStats",
+        Callback = function(v)
+            StatsBar.Visible = v
+        end
+    })
+    SettingsTab:AddToggle({
+        Text = "Stream-Proof Mode (Hide UI)",
+        Default = false,
+        Flag = "StreamProof",
+        Callback = function(v)
+            UILibrary.StreamProof = v
+            MainFrame.Visible = not v
+        end
+    })
+    SettingsTab:AddToggle({
+        Text = "Rainbow UI Theme",
+        Default = false,
+        Flag = "RainbowUI",
+        Callback = function(v)
+            UILibrary.RainbowEnabled = v
+        end
+    })
+    SettingsTab:AddDropdown({
+        Text = "Select Theme",
+        Options = {"Dark", "Midnight", "Emerald", "Crimson"},
+        Default = "Dark",
+        Callback = function(choice)
+            UILibrary.Theme = choice
+            UILibrary:Notify({Title = "Theme Updated", Content = "Switched to " .. choice .. " theme!"})
+        end
+    })
+
+    SettingsTab:AddSection("Overhead Name Tag")
+    SettingsTab:AddToggle({
+        Text = "Enable Name Tag",
+        Default = false,
+        Callback = function(v)
+            UILibrary.NameTag.Enabled = v
+            UILibrary:UpdateNameTag()
+        end
+    })
+    SettingsTab:AddTextBox({
+        Text = "Tag Text",
+        Default = "VIP Player",
+        Callback = function(txt)
+            UILibrary.NameTag.Text = txt
+            UILibrary:UpdateNameTag()
+        end
+    })
+    SettingsTab:AddSlider({
+        Text = "Tag Size",
+        Min = 10,
+        Max = 40,
+        Default = 18,
+        Callback = function(sz)
+            UILibrary.NameTag.Size = sz
+            UILibrary:UpdateNameTag()
+        end
+    })
+    SettingsTab:AddDropdown({
+        Text = "Tag Color",
+        Options = {"Blue", "Red", "Green", "Gold", "Purple", "White"},
+        Default = "Blue",
+        Callback = function(col)
+            local map = {
+                Blue = Color3.fromRGB(0, 170, 255),
+                Red = Color3.fromRGB(255, 70, 70),
+                Green = Color3.fromRGB(46, 204, 113),
+                Gold = Color3.fromRGB(255, 205, 50),
+                Purple = Color3.fromRGB(168, 85, 247),
+                White = Color3.fromRGB(255, 255, 255)
+            }
+            UILibrary.NameTag.Color = map[col] or Color3.new(1, 1, 1)
+            UILibrary:UpdateNameTag()
+        end
+    })
+
+    SettingsTab:AddSection("Config & Controls")
+    SettingsTab:AddKeybind({
+        Text = "Toggle UI Key",
+        Default = Enum.KeyCode.LeftControl,
+        Callback = function(key)
+            UILibrary.ToggleKey = key
+        end
+    })
+    SettingsTab:AddButton({
+        Text = "Save Config",
+        Callback = function()
+            UILibrary:SaveConfig()
+            UILibrary:Notify({Title = "Config Saved", Content = "Settings saved successfully!"})
+        end
+    })
+
+    return WindowObj
+end
+
+return UILibrary
