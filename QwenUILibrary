@@ -1,6 +1,10 @@
 --[[
-    FelixzUI v1.0.0 - Modern Roblox UI Library (single file, loadstring ready)
+    FelixzUI v1.1.0 - Modern Roblox UI Library (single file, loadstring ready)
     ---------------------------------------------------------------------
+    v1.1.0: Smooth UI Scale slider + smooth corner resize (no jitter, no UI break)
+      * Frozen slider geometry during drag (kills scale feedback loop)
+      * Coalesced scale/resize: one apply per frame, instant section layout
+      * Resize keeps top-left fixed and scale stable (1:1 corner tracking)
     Features:
       * Wave animations, loading screen, key system, stream-proof masking
       * Flag-based config saving / loading / auto-load (executor FS or session fallback)
@@ -12,13 +16,13 @@
       * Responsive PC + Mobile scaling, touch friendly, LeftControl to toggle
       * Name Tag above head (text / color / size) from Settings
     Usage:
-      local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/YOU/FelixzUI/main/FelixzUI.lua"))()
+      local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/mun230m-beep/UILibrary/main/QwenUILibrary"))()
       local Window = UI:CreateWindow("My Script", { Size = { X = 600, Y = 400 } })
       local Tab = Window:CreateTab("Main", "HOME")
       Tab:AddButton({ Text = "Click Me!", Callback = function() print("clicked") end })
 ]]
 
-local VERSION = "1.0.0"
+local VERSION = "1.1.0"
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -60,6 +64,8 @@ local Library = {
     _destroyed = false,
     _themeName = "Dark",
     _scale = 1,
+    _instantUntil = 0,
+    _scaleDirty = false,
 }
 ENV.FelixzUI = Library
 
@@ -957,14 +963,19 @@ local function attachComponents(api, parent)
             visual()
             if not silent and changed then fire(o.Callback, value) end
         end
+        -- v1.1.0: freeze track geometry at drag start so the slider stays stable
+        -- even if the UI moves or rescales mid-drag (fixes UI Scale feedback loop)
         local dragging = false
+        local dragOriginX, dragWidth = 0, 1
         local function updateFromX(x)
-            local pct = clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+            local pct = clamp((x - dragOriginX) / dragWidth, 0, 1)
             set(min + (max - min) * pct)
         end
         connect(hit.InputBegan, function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 dragging = true
+                dragOriginX = track.AbsolutePosition.X
+                dragWidth = math.max(track.AbsoluteSize.X, 1)
                 updateFromX(input.Position.X)
             end
         end)
@@ -1370,30 +1381,36 @@ local function attachComponents(api, parent)
             if o.Flag then Library.Flags[o.Flag] = { H = h, S = s, V = v } end
             if fireCb then fire(o.Callback, c) end
         end
+        -- v1.1.0: frozen geometry during drag (stable even if UI rescales)
         local dragSV, dragHue = false, false
+        local svOX, svOY, svW, svH = 0, 0, 1, 1
+        local hueOY, hueH = 0, 1
         connect(sv.InputBegan, function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 dragSV = true
-                s = clamp((input.Position.X - sv.AbsolutePosition.X) / math.max(sv.AbsoluteSize.X, 1), 0, 1)
-                v = 1 - clamp((input.Position.Y - sv.AbsolutePosition.Y) / math.max(sv.AbsoluteSize.Y, 1), 0, 1)
+                svOX, svOY = sv.AbsolutePosition.X, sv.AbsolutePosition.Y
+                svW, svH = math.max(sv.AbsoluteSize.X, 1), math.max(sv.AbsoluteSize.Y, 1)
+                s = clamp((input.Position.X - svOX) / svW, 0, 1)
+                v = 1 - clamp((input.Position.Y - svOY) / svH, 0, 1)
                 apply(false)
             end
         end)
         connect(hue.InputBegan, function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 dragHue = true
-                h = clamp((input.Position.Y - hue.AbsolutePosition.Y) / math.max(hue.AbsoluteSize.Y, 1), 0, 1)
+                hueOY, hueH = hue.AbsolutePosition.Y, math.max(hue.AbsoluteSize.Y, 1)
+                h = clamp((input.Position.Y - hueOY) / hueH, 0, 1)
                 apply(false)
             end
         end)
         connect(UserInputService.InputChanged, function(input)
             if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
             if dragSV then
-                s = clamp((input.Position.X - sv.AbsolutePosition.X) / math.max(sv.AbsoluteSize.X, 1), 0, 1)
-                v = 1 - clamp((input.Position.Y - sv.AbsolutePosition.Y) / math.max(sv.AbsoluteSize.Y, 1), 0, 1)
+                s = clamp((input.Position.X - svOX) / svW, 0, 1)
+                v = 1 - clamp((input.Position.Y - svOY) / svH, 0, 1)
                 apply(false)
             elseif dragHue then
-                h = clamp((input.Position.Y - hue.AbsolutePosition.Y) / math.max(hue.AbsoluteSize.Y, 1), 0, 1)
+                h = clamp((input.Position.Y - hueOY) / hueH, 0, 1)
                 apply(false)
             end
         end)
@@ -1488,10 +1505,17 @@ local function createSection(pageParent, name, layoutOrder)
         })
         bind(header, "TextColor3", "Accent")
     end
+    -- v1.1.0: instant layout during scale/resize drags, cancel stale tweens
+    local heightTween = nil
     local function syncHeight()
         local h = layout.AbsoluteContentSize.Y + 20
         content.Size = UDim2.new(1, 0, 0, h)
-        tween(holder, 0.25, { Size = UDim2.new(1, 0, 0, h) }, Enum.EasingStyle.Quint)
+        if heightTween then heightTween:Cancel() heightTween = nil end
+        if os.clock() < (Library._instantUntil or 0) or math.abs(holder.Size.Y.Offset - h) < 2 then
+            holder.Size = UDim2.new(1, 0, 0, h)
+        else
+            heightTween = tween(holder, 0.25, { Size = UDim2.new(1, 0, 0, h) }, Enum.EasingStyle.Quint)
+        end
     end
     connect(layout:GetPropertyChangedSignal("AbsoluteContentSize"), syncHeight)
     syncHeight()
@@ -1588,7 +1612,7 @@ function Library:CreateWindow(title, opts)
         Tabs = {}, _tabList = {},
         _baseX = (opts.Size and opts.Size.X) or 580,
         _baseY = (opts.Size and opts.Size.Y) or 420,
-        _open = true, _minimized = false, _animating = false,
+        _open = true, _minimized = false, _animating = false, _resizing = false,
         _title = title or "FelixzUI", _streamTitle = opts.StreamTitle,
     }
     table.insert(self._windows, window)
@@ -1717,10 +1741,12 @@ function Library:CreateWindow(title, opts)
 
     -- resize handle (PC)
     local resize = new("TextButton", {
-        AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -2, 1, -2), Size = UDim2.fromOffset(18, 18),
-        BackgroundTransparency = 1, Text = "◢", Font = Enum.Font.Gotham, TextSize = 11,
+        AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -2, 1, -2), Size = UDim2.fromOffset(20, 20),
+        BackgroundTransparency = 1, Text = "◢", Font = Enum.Font.Gotham, TextSize = 12,
         TextColor3 = palette.SubText, Visible = not UserInputService.TouchEnabled, ZIndex = 5, Parent = root,
     })
+    connect(resize.MouseEnter, function() tween(resize, 0.12, { TextColor3 = palette.Accent }) end)
+    connect(resize.MouseLeave, function() tween(resize, 0.15, { TextColor3 = palette.SubText }) end)
 
     -- mobile floating toggle button
     local mobileBtn = new("TextButton", {
@@ -1733,18 +1759,22 @@ function Library:CreateWindow(title, opts)
     shadow(mobileBtn, 0.55, 40)
     makeDraggable(mobileBtn)
 
-    -- responsive scale
+    -- v1.1.0 responsive scale: coalesced, applied at most once per frame
     local camera = workspace.CurrentCamera
-    local function updateScale()
+    local function applyScaleNow()
+        if window._resizing or window._animating or not window._open then return end
         local vp = camera and camera.ViewportSize or Vector2.new(1280, 720)
         local s = math.min(1, (vp.X * 0.94) / window._baseX, (vp.Y * 0.92) / window._baseY) * Library.UIScaleUser
         s = clamp(s, 0.5, 1.6)
         Library._scale = s
-        if window._open and not window._animating then uiScale.Scale = s end
+        Library._instantUntil = os.clock() + 0.15
+        uiScale.Scale = s
     end
-    window._updateScale = updateScale
-    if camera then connect(camera:GetPropertyChangedSignal("ViewportSize"), updateScale) end
-    updateScale()
+    window._updateScale = applyScaleNow
+    if camera then
+        connect(camera:GetPropertyChangedSignal("ViewportSize"), function() Library._scaleDirty = true end)
+    end
+    applyScaleNow()
 
     -- open / close animation
     function window:Toggle(state)
@@ -1760,7 +1790,10 @@ function Library:CreateWindow(title, opts)
             main.GroupTransparency = 1
             tween(uiScale, 0.28, { Scale = Library._scale }, Enum.EasingStyle.Back)
             local t = tween(main, 0.22, { GroupTransparency = 0 })
-            t.Completed:Connect(function() self._animating = false end)
+            t.Completed:Connect(function()
+                self._animating = false
+                Library._scaleDirty = true
+            end)
         else
             tween(uiScale, 0.2, { Scale = Library._scale * 0.9 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
             local t = tween(main, 0.18, { GroupTransparency = 1 })
@@ -1784,26 +1817,60 @@ function Library:CreateWindow(title, opts)
     end)
     connect(mobileBtn.Activated, function() window:Toggle() end)
 
-    -- resize drag
-    local resizing, resizeStart, resizeBase = false, nil, nil
+    -- v1.1.0 resize: one apply per frame, top-left fixed, scale stable during drag
+    local resizeState = nil
     connect(resize.InputBegan, function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 then
-            resizing = true
-            resizeStart = input.Position
-            resizeBase = { window._baseX, window._baseY }
+            window._resizing = true
+            resizeState = {
+                start = input.Position, pending = nil,
+                baseX = window._baseX, baseY = window._baseY,
+                scale = math.max(uiScale.Scale, 0.05),
+            }
+            Library._instantUntil = os.clock() + 0.2
         end
     end)
     connect(UserInputService.InputChanged, function(input)
-        if resizing and input.UserInputType == Enum.UserInputType.MouseMovement then
-            local delta = input.Position - resizeStart
-            window._baseX = clamp(resizeBase[1] + delta.X, 420, 1000)
-            window._baseY = clamp(resizeBase[2] + delta.Y, 300, 800)
-            main.Size = UDim2.fromOffset(window._baseX, window._minimized and 44 or window._baseY)
-            updateScale()
+        if window._resizing and resizeState and input.UserInputType == Enum.UserInputType.MouseMovement then
+            resizeState.pending = input.Position
         end
     end)
+    window._applyResize = function()
+        if not window._resizing or not resizeState or not resizeState.pending then return end
+        local pos = resizeState.pending
+        resizeState.pending = nil
+        local sc = resizeState.scale
+        local vp = camera and camera.ViewportSize or Vector2.new(1280, 720)
+        local maxX = math.min(1000, (vp.X * 0.96) / sc)
+        local maxY = math.min(800, (vp.Y * 0.94) / sc)
+        local nx = clamp(resizeState.baseX + (pos.X - resizeState.start.X) / sc, 420, maxX)
+        local ny = window._baseY
+        if not window._minimized then
+            ny = clamp(resizeState.baseY + (pos.Y - resizeState.start.Y) / sc, 300, maxY)
+        end
+        local adx, ady = nx - window._baseX, ny - window._baseY
+        if adx == 0 and ady == 0 then return end
+        window._baseX, window._baseY = nx, ny
+        main.Size = UDim2.fromOffset(nx, window._minimized and 44 or ny)
+        -- compensate the center anchor so the top-left corner stays fixed
+        local p = main.Position
+        main.Position = UDim2.new(p.X.Scale, p.X.Offset + adx / 2, p.Y.Scale, p.Y.Offset + ady / 2)
+        Library._instantUntil = os.clock() + 0.2
+    end
     connect(UserInputService.InputEnded, function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then resizing = false end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 and window._resizing then
+            window._resizing = false
+            resizeState = nil
+            -- gentle re-fit only if the window ended up larger than the screen
+            local vp = camera and camera.ViewportSize or Vector2.new(1280, 720)
+            local maxS = math.min((vp.X * 0.96) / window._baseX, (vp.Y * 0.94) / window._baseY)
+            if uiScale.Scale > maxS then
+                local target = clamp(maxS, 0.5, 1.6)
+                Library._instantUntil = os.clock() + 0.35
+                Library._scale = target
+                tween(uiScale, 0.2, { Scale = target })
+            end
+        end
     end)
 
     -- global toggle key (registered once)
@@ -1818,11 +1885,20 @@ function Library:CreateWindow(title, opts)
         end)
     end
 
-    -- master heartbeat (registered once): HUD, floating, rainbow
+    -- master heartbeat (registered once): scale, resize, HUD, floating, rainbow
     if not Library._heartbeat then
         local fpsFrames, fpsAcc, rainbowAcc = 0, 0, 0
         Library._heartbeat = connect(RunService.Heartbeat, function(dt)
             if Library._destroyed then return end
+            if Library._scaleDirty then
+                Library._scaleDirty = false
+                for _, w in ipairs(Library._windows) do
+                    if w._updateScale then w._updateScale() end
+                end
+            end
+            for _, w in ipairs(Library._windows) do
+                if w._applyResize then w._applyResize() end
+            end
             fpsFrames = fpsFrames + 1
             fpsAcc = fpsAcc + dt
             if fpsAcc >= 0.25 then
@@ -1831,7 +1907,7 @@ function Library:CreateWindow(title, opts)
                 updateCounter(fps, getPing())
             end
             local mw = Library._mainWindow
-            if mw and Library._floating and mw._open and not mw._minimized then
+            if mw and Library._floating and mw._open and not mw._minimized and not mw._resizing then
                 mw._float.Position = UDim2.fromOffset(0, math.sin(os.clock() * 1.4) * 3)
             end
             if palette.Rainbow then
@@ -1949,11 +2025,11 @@ function Library:CreateWindow(title, opts)
     return window
 end
 
+-- v1.1.0: coalesced scale (one apply per frame via heartbeat, instant layout)
 function Library:SetUIScale(v)
     self.UIScaleUser = clamp(tonumber(v) or 1, 0.5, 1.6)
-    for _, w in ipairs(self._windows) do
-        if w._updateScale then w._updateScale() end
-    end
+    self._scaleDirty = true
+    self._instantUntil = os.clock() + 0.2
 end
 
 -- ---------------------------------------------------------------- built-in settings tab
