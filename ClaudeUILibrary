@@ -331,7 +331,6 @@ function Lib:_buildStatsBar()
 
 	task.spawn(function()
 		while bar.Parent do
-			local ping = Players:GetNetworkPing and nil -- placeholder for API differences
 			local stats = game:GetService("Stats")
 			local network = stats:FindFirstChild("Network")
 			local pingMs = 0
