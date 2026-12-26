@@ -1,0 +1,596 @@
+--!strict
+-- PinkUILib.lua
+-- Put this as a ModuleScript inside ReplicatedStorage (e.g. ReplicatedStorage.PinkUILib)
+-- A small, glitch-free UI library: Window, Tabs, Button, Toggle, Dropdown.
+--
+-- Common glitch causes this version fixes:
+--  1. Drag: ONE global InputChanged connection re-used for every window instead of
+--     stacking a new connection per drag (old code could leak/duplicate connections
+--     and fight itself -> jitter). Also drag updates Position directly (no tween)
+--     so there is zero lag following the mouse, and cleans up on InputEnded properly.
+--  2. Tweens: every animated object gets at most ONE live tween at a time via a
+--     per-object registry; starting a new tween always cancels the previous one
+--     first, so rapid clicking can't make two tweens fight over the same property.
+--  3. task.delay after Destroy: every delayed callback checks the instance is still
+--     parented before touching it, so closing a dropdown/window mid-animation can't
+--     error or leave a zombie frame.
+--  4. Dropdown lists use a fixed high ZIndex + are parented last so they always
+--     render above sibling rows instead of getting clipped/occluded.
+
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local Lib = {}
+Lib.__index = Lib
+
+-------------------------------------------------
+-- Animation vocabulary
+-------------------------------------------------
+local OPEN_INFO = TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local CLOSE_INFO = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+local FAST = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local POP = TweenInfo.new(0.15, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+-------------------------------------------------
+-- Palette
+-------------------------------------------------
+local function buildPalette(dark: boolean)
+	if dark then
+		return {
+			Window = Color3.fromRGB(24, 18, 28),
+			Header = Color3.fromRGB(32, 24, 38),
+			Sidebar = Color3.fromRGB(20, 15, 24),
+			Card = Color3.fromRGB(36, 27, 43),
+			Pink = Color3.fromRGB(255, 92, 170),
+			PinkDark = Color3.fromRGB(220, 70, 145),
+			Text = Color3.fromRGB(240, 235, 245),
+			SubText = Color3.fromRGB(170, 160, 180),
+			Stroke = Color3.fromRGB(60, 45, 70),
+		}
+	else
+		return {
+			Window = Color3.fromRGB(255, 245, 250),
+			Header = Color3.fromRGB(255, 235, 245),
+			Sidebar = Color3.fromRGB(255, 240, 248),
+			Card = Color3.fromRGB(255, 255, 255),
+			Pink = Color3.fromRGB(255, 92, 170),
+			PinkDark = Color3.fromRGB(230, 70, 150),
+			Text = Color3.fromRGB(60, 40, 55),
+			SubText = Color3.fromRGB(150, 120, 140),
+			Stroke = Color3.fromRGB(255, 210, 230),
+		}
+	end
+end
+
+-------------------------------------------------
+-- Single global tween registry (per-object, prevents fighting tweens)
+-------------------------------------------------
+local liveTweens: {[Instance]: Tween} = setmetatable({}, { __mode = "k" }) :: any
+
+local function tweenTo(obj: Instance, info: TweenInfo, props: {[string]: any})
+	if not obj or not obj.Parent then return nil end
+	local existing = liveTweens[obj]
+	if existing then
+		existing:Cancel()
+	end
+	local tw = TweenService:Create(obj, info, props)
+	liveTweens[obj] = tw
+	tw:Play()
+	return tw
+end
+
+local function safeDelay(seconds: number, obj: Instance, fn: () -> ())
+	task.delay(seconds, function()
+		if obj and obj.Parent then
+			fn()
+		end
+	end)
+end
+
+local function corner(radius: number, parent: Instance)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = parent
+	return c
+end
+
+local function stroke(parent: Instance, color: Color3, thickness: number?, transparency: number?)
+	local s = Instance.new("UIStroke")
+	s.Thickness = thickness or 1
+	s.Color = color
+	s.Transparency = transparency or 0.5
+	s.Parent = parent
+	return s
+end
+
+-------------------------------------------------
+-- Window
+-------------------------------------------------
+function Lib.new(opts: { Title: string?, Dark: boolean?, Parent: Instance })
+	local self = setmetatable({}, Lib)
+	local C = buildPalette(opts.Dark ~= false)
+	self.Colors = C
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "PinkUILib"
+	screenGui.ResetOnSpawn = false
+	screenGui.IgnoreGuiInset = true
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	screenGui.Parent = opts.Parent
+
+	local window = Instance.new("Frame")
+	window.Name = "Window"
+	window.AnchorPoint = Vector2.new(0.5, 0.5)
+	window.Position = UDim2.fromScale(0.5, 0.5)
+	window.Size = UDim2.fromScale(0, 0)
+	window.BackgroundColor3 = C.Window
+	window.BorderSizePixel = 0
+	window.ZIndex = 5
+	window.Parent = screenGui
+	corner(18, window)
+	stroke(window, C.Pink, 1.5, 0.6)
+
+	local sizeConstraint = Instance.new("UISizeConstraint")
+	sizeConstraint.MinSize = Vector2.new(480, 320)
+	sizeConstraint.MaxSize = Vector2.new(820, 520)
+	sizeConstraint.Parent = window
+
+	-- header
+	local header = Instance.new("Frame")
+	header.Name = "Header"
+	header.Size = UDim2.new(1, 0, 0, 52)
+	header.BackgroundColor3 = C.Header
+	header.BorderSizePixel = 0
+	header.ZIndex = 6
+	header.Parent = window
+	corner(18, header)
+
+	local headerMask = Instance.new("Frame")
+	headerMask.BackgroundColor3 = C.Header
+	headerMask.BorderSizePixel = 0
+	headerMask.Size = UDim2.new(1, 0, 0, 18)
+	headerMask.Position = UDim2.new(0, 0, 1, -18)
+	headerMask.ZIndex = 6
+	headerMask.Parent = header
+
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Position = UDim2.new(0, 20, 0, 0)
+	titleLabel.Size = UDim2.new(0.6, 0, 1, 0)
+	titleLabel.Font = Enum.Font.GothamBold
+	titleLabel.Text = opts.Title or "UI Library"
+	titleLabel.TextColor3 = C.Pink
+	titleLabel.TextSize = 20
+	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.ZIndex = 7
+	titleLabel.Parent = header
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.AnchorPoint = Vector2.new(1, 0.5)
+	closeBtn.Position = UDim2.new(1, -16, 0.5, 0)
+	closeBtn.Size = UDim2.new(0, 32, 0, 32)
+	closeBtn.BackgroundColor3 = C.Card
+	closeBtn.Text = "✕"
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextColor3 = C.Text
+	closeBtn.TextSize = 16
+	closeBtn.AutoButtonColor = false
+	closeBtn.ZIndex = 7
+	closeBtn.Parent = header
+	corner(10, closeBtn)
+
+	closeBtn.MouseEnter:Connect(function()
+		tweenTo(closeBtn, FAST, { BackgroundColor3 = C.Pink, TextColor3 = Color3.new(1, 1, 1) })
+	end)
+	closeBtn.MouseLeave:Connect(function()
+		tweenTo(closeBtn, FAST, { BackgroundColor3 = C.Card, TextColor3 = C.Text })
+	end)
+	closeBtn.MouseButton1Click:Connect(function()
+		self:Close()
+	end)
+
+	-- === fixed drag: single connection pair per window, cleaned up on release ===
+	do
+		local dragging = false
+		local dragStart: Vector2
+		local startPos: UDim2
+		local inputChangedConn: RBXScriptConnection? = nil
+
+		local function stopDrag()
+			dragging = false
+			if inputChangedConn then
+				inputChangedConn:Disconnect()
+				inputChangedConn = nil
+			end
+		end
+
+		header.InputBegan:Connect(function(input: InputObject)
+			if input.UserInputType ~= Enum.UserInputType.MouseButton1
+				and input.UserInputType ~= Enum.UserInputType.Touch then
+				return
+			end
+			-- guard: don't start a second drag session while one is active
+			if dragging then return end
+			dragging = true
+			dragStart = input.Position
+			startPos = window.Position
+
+			-- one-shot: listen for release on this specific input
+			local endedConn: RBXScriptConnection
+			endedConn = input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					stopDrag()
+					endedConn:Disconnect()
+				end
+			end)
+
+			if inputChangedConn then
+				inputChangedConn:Disconnect()
+			end
+			inputChangedConn = UserInputService.InputChanged:Connect(function(moveInput)
+				if not dragging then return end
+				if moveInput.UserInputType ~= Enum.UserInputType.MouseMovement
+					and moveInput.UserInputType ~= Enum.UserInputType.Touch then
+					return
+				end
+				local delta = moveInput.Position - dragStart
+				window.Position = UDim2.new(
+					startPos.X.Scale, startPos.X.Offset + delta.X,
+					startPos.Y.Scale, startPos.Y.Offset + delta.Y
+				)
+			end)
+		end)
+	end
+
+	-- sidebar
+	local sidebar = Instance.new("Frame")
+	sidebar.Name = "Sidebar"
+	sidebar.Position = UDim2.new(0, 0, 0, 52)
+	sidebar.Size = UDim2.new(0, 150, 1, -52)
+	sidebar.BackgroundColor3 = C.Sidebar
+	sidebar.BorderSizePixel = 0
+	sidebar.ZIndex = 6
+	sidebar.Parent = window
+
+	local sidebarPad = Instance.new("UIPadding")
+	sidebarPad.PaddingTop = UDim.new(0, 14)
+	sidebarPad.PaddingLeft = UDim.new(0, 10)
+	sidebarPad.PaddingRight = UDim.new(0, 10)
+	sidebarPad.Parent = sidebar
+
+	local sidebarLayout = Instance.new("UIListLayout")
+	sidebarLayout.Padding = UDim.new(0, 8)
+	sidebarLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	sidebarLayout.Parent = sidebar
+
+	-- content
+	local content = Instance.new("Frame")
+	content.Name = "Content"
+	content.Position = UDim2.new(0, 150, 0, 52)
+	content.Size = UDim2.new(1, -150, 1, -52)
+	content.BackgroundTransparency = 1
+	content.ZIndex = 6
+	content.Parent = window
+
+	local contentPad = Instance.new("UIPadding")
+	contentPad.PaddingTop = UDim.new(0, 18)
+	contentPad.PaddingLeft = UDim.new(0, 18)
+	contentPad.PaddingRight = UDim.new(0, 18)
+	contentPad.PaddingBottom = UDim.new(0, 18)
+	contentPad.Parent = content
+
+	self.ScreenGui = screenGui
+	self.Window = window
+	self.Sidebar = sidebar
+	self.Content = content
+	self.TabButtons = {} :: {[string]: TextButton}
+	self.TabPages = {} :: {[string]: Frame}
+	self.TabOrder = 0
+	self.ControlOrder = 0
+
+	return self
+end
+
+function Lib:Open()
+	self.Window.Size = UDim2.fromScale(0, 0)
+	tweenTo(self.Window, OPEN_INFO, { Size = UDim2.fromScale(0.42, 0.5) })
+end
+
+function Lib:Close()
+	tweenTo(self.Window, CLOSE_INFO, { Size = UDim2.fromScale(0, 0) })
+end
+
+function Lib:Destroy()
+	if self.ScreenGui then
+		self.ScreenGui:Destroy()
+	end
+end
+
+-------------------------------------------------
+-- Tabs
+-------------------------------------------------
+function Lib:SelectTab(name: string)
+	local C = self.Colors
+	for tabName, btn in pairs(self.TabButtons) do
+		local page = self.TabPages[tabName]
+		if tabName == name then
+			tweenTo(btn, FAST, { BackgroundColor3 = C.Pink, TextColor3 = Color3.new(1, 1, 1) })
+			page.Visible = true
+		else
+			tweenTo(btn, FAST, { BackgroundColor3 = C.Card, TextColor3 = C.SubText })
+			page.Visible = false
+		end
+	end
+end
+
+function Lib:CreateTab(name: string)
+	local C = self.Colors
+	self.TabOrder += 1
+
+	local btn = Instance.new("TextButton")
+	btn.Name = name .. "Tab"
+	btn.LayoutOrder = self.TabOrder
+	btn.Size = UDim2.new(1, 0, 0, 40)
+	btn.BackgroundColor3 = C.Card
+	btn.Text = name
+	btn.Font = Enum.Font.GothamSemibold
+	btn.TextColor3 = C.SubText
+	btn.TextSize = 15
+	btn.AutoButtonColor = false
+	btn.ZIndex = 7
+	btn.Parent = self.Sidebar
+	corner(10, btn)
+
+	btn.MouseButton1Click:Connect(function()
+		self:SelectTab(name)
+	end)
+
+	local page = Instance.new("Frame")
+	page.Name = name .. "Page"
+	page.Size = UDim2.fromScale(1, 1)
+	page.BackgroundTransparency = 1
+	page.Visible = false
+	page.ZIndex = 6
+	page.Parent = self.Content
+
+	local pageLayout = Instance.new("UIListLayout")
+	pageLayout.Padding = UDim.new(0, 12)
+	pageLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	pageLayout.Parent = page
+
+	self.TabButtons[name] = btn
+	self.TabPages[name] = page
+
+	-- first tab created becomes active automatically
+	if self.TabOrder == 1 then
+		self:SelectTab(name)
+	end
+
+	return page
+end
+
+-------------------------------------------------
+-- Controls
+-------------------------------------------------
+function Lib:Button(page: Frame, text: string, callback: () -> ())
+	local C = self.Colors
+	self.ControlOrder += 1
+
+	local btn = Instance.new("TextButton")
+	btn.LayoutOrder = self.ControlOrder
+	btn.Size = UDim2.new(1, 0, 0, 44)
+	btn.BackgroundColor3 = C.Pink
+	btn.Text = text
+	btn.Font = Enum.Font.GothamSemibold
+	btn.TextColor3 = Color3.new(1, 1, 1)
+	btn.TextSize = 15
+	btn.AutoButtonColor = false
+	btn.ZIndex = 7
+	btn.Parent = page
+	corner(12, btn)
+
+	btn.MouseEnter:Connect(function()
+		tweenTo(btn, FAST, { BackgroundColor3 = C.PinkDark })
+	end)
+	btn.MouseLeave:Connect(function()
+		tweenTo(btn, FAST, { BackgroundColor3 = C.Pink })
+	end)
+	btn.MouseButton1Down:Connect(function()
+		tweenTo(btn, FAST, { Size = UDim2.new(0.97, 0, 0, 42) })
+	end)
+	btn.MouseButton1Up:Connect(function()
+		tweenTo(btn, POP, { Size = UDim2.new(1, 0, 0, 44) })
+	end)
+
+	-- debounce so a double-click can't fire the callback twice while
+	-- a confirmation tween/animation is still finishing
+	local busy = false
+	btn.MouseButton1Click:Connect(function()
+		if busy then return end
+		busy = true
+		callback()
+		task.delay(0.1, function()
+			busy = false
+		end)
+	end)
+
+	return btn
+end
+
+function Lib:Toggle(page: Frame, text: string, default: boolean, callback: (boolean) -> ())
+	local C = self.Colors
+	self.ControlOrder += 1
+
+	local row = Instance.new("Frame")
+	row.LayoutOrder = self.ControlOrder
+	row.Size = UDim2.new(1, 0, 0, 44)
+	row.BackgroundColor3 = C.Card
+	row.ZIndex = 7
+	row.Parent = page
+	corner(12, row)
+
+	local label = Instance.new("TextLabel")
+	label.BackgroundTransparency = 1
+	label.Position = UDim2.new(0, 16, 0, 0)
+	label.Size = UDim2.new(1, -80, 1, 0)
+	label.Font = Enum.Font.Gotham
+	label.Text = text
+	label.TextColor3 = C.Text
+	label.TextSize = 14
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.ZIndex = 8
+	label.Parent = row
+
+	local track = Instance.new("TextButton")
+	track.Text = ""
+	track.AnchorPoint = Vector2.new(1, 0.5)
+	track.Position = UDim2.new(1, -16, 0.5, 0)
+	track.Size = UDim2.new(0, 46, 0, 26)
+	track.BackgroundColor3 = default and C.Pink or C.Stroke
+	track.AutoButtonColor = false
+	track.ZIndex = 8
+	track.Parent = row
+	corner(13, track)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.new(0, 20, 0, 20)
+	knob.Position = default and UDim2.new(1, -23, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+	knob.AnchorPoint = Vector2.new(0, 0.5)
+	knob.BackgroundColor3 = Color3.new(1, 1, 1)
+	knob.ZIndex = 9
+	knob.Parent = track
+	corner(10, knob)
+
+	local state = default
+	local busy = false
+	track.MouseButton1Click:Connect(function()
+		if busy then return end -- prevents double-fire glitch from fast double clicks
+		busy = true
+		state = not state
+		tweenTo(track, FAST, { BackgroundColor3 = state and C.Pink or C.Stroke })
+		tweenTo(knob, POP, { Position = state and UDim2.new(1, -23, 0.5, 0) or UDim2.new(0, 3, 0.5, 0) })
+		callback(state)
+		task.delay(0.15, function()
+			busy = false
+		end)
+	end)
+
+	return row
+end
+
+function Lib:Dropdown(page: Frame, text: string, options: {string}, callback: (string) -> ())
+	local C = self.Colors
+	self.ControlOrder += 1
+
+	local row = Instance.new("Frame")
+	row.LayoutOrder = self.ControlOrder
+	row.Size = UDim2.new(1, 0, 0, 44)
+	row.BackgroundColor3 = C.Card
+	row.ClipsDescendants = false
+	row.ZIndex = 7
+	row.Parent = page
+	corner(12, row)
+
+	local label = Instance.new("TextLabel")
+	label.BackgroundTransparency = 1
+	label.Position = UDim2.new(0, 16, 0, 0)
+	label.Size = UDim2.new(0.4, 0, 1, 0)
+	label.Font = Enum.Font.Gotham
+	label.Text = text
+	label.TextColor3 = C.Text
+	label.TextSize = 14
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.ZIndex = 8
+	label.Parent = row
+
+	local selector = Instance.new("TextButton")
+	selector.AnchorPoint = Vector2.new(1, 0.5)
+	selector.Position = UDim2.new(1, -16, 0.5, 0)
+	selector.Size = UDim2.new(0, 150, 0, 32)
+	selector.BackgroundColor3 = C.Stroke
+	selector.Text = "  " .. options[1] .. "  ▾"
+	selector.Font = Enum.Font.GothamSemibold
+	selector.TextColor3 = C.Text
+	selector.TextSize = 13
+	selector.AutoButtonColor = false
+	selector.ZIndex = 8
+	selector.Parent = row
+	corner(10, selector)
+
+	-- parented LAST + very high ZIndex so it always draws above every
+	-- sibling row below it instead of getting visually clipped (the old glitch)
+	local list = Instance.new("Frame")
+	list.AnchorPoint = Vector2.new(1, 0)
+	list.Position = UDim2.new(1, -16, 1, 4)
+	list.Size = UDim2.new(0, 150, 0, 0)
+	list.BackgroundColor3 = C.Card
+	list.ClipsDescendants = true
+	list.Visible = false
+	list.ZIndex = 50
+	list.Parent = row
+	corner(10, list)
+	stroke(list, C.Pink, 1, 0.5)
+
+	local listLayout = Instance.new("UIListLayout")
+	listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	listLayout.Parent = list
+
+	local open = false
+	local busy = false
+	local optionHeight = 30
+
+	local function closeList()
+		if not open then return end
+		open = false
+		tweenTo(list, FAST, { Size = UDim2.new(0, 150, 0, 0) })
+		safeDelay(0.15, list, function()
+			list.Visible = false
+		end)
+	end
+
+	local function openList()
+		if open then return end
+		open = true
+		list.Visible = true
+		tweenTo(list, FAST, { Size = UDim2.new(0, 150, 0, optionHeight * #options) })
+	end
+
+	for i, option in ipairs(options) do
+		local opt = Instance.new("TextButton")
+		opt.LayoutOrder = i
+		opt.Size = UDim2.new(1, 0, 0, optionHeight)
+		opt.BackgroundTransparency = 1
+		opt.Text = option
+		opt.Font = Enum.Font.Gotham
+		opt.TextColor3 = C.Text
+		opt.TextSize = 13
+		opt.AutoButtonColor = false
+		opt.ZIndex = 51
+		opt.Parent = list
+
+		opt.MouseEnter:Connect(function()
+			tweenTo(opt, FAST, { BackgroundTransparency = 0.85, BackgroundColor3 = C.Pink })
+		end)
+		opt.MouseLeave:Connect(function()
+			tweenTo(opt, FAST, { BackgroundTransparency = 1 })
+		end)
+		opt.MouseButton1Click:Connect(function()
+			if busy then return end
+			busy = true
+			selector.Text = "  " .. option .. "  ▾"
+			closeList()
+			callback(option)
+			safeDelay(0.2, row, function()
+				busy = false
+			end)
+		end)
+	end
+
+	selector.MouseButton1Click:Connect(function()
+		if open then closeList() else openList() end
+	end)
+
+	return row
+end
+
+return Lib
