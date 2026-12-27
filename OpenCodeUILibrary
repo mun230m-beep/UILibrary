@@ -2547,34 +2547,34 @@ function Section:AddSlider(opts)
 		ZIndex = 3,
 	}, row)
 	local trackY = win.Mobile and 40 or 36
-	local track = newInstance("Frame", {
-		Name = "Track",
-		Size = UDim2.new(1, -20, 0, 6),
-		Position = UDim2.new(0, 10, 0, trackY),
-		AnchorPoint = Vector2.new(0, 0.5),
-		BackgroundColor3 = win._activeTheme.ToggleOff,
-		BorderSizePixel = 0,
-		ZIndex = 3,
-	}, row)
-	addCorner(track, 3)
-	lib:_bind(win, track, "BackgroundColor3", "ToggleOff")
-	local fill = newInstance("Frame", {
-		Name = "Fill",
-		Size = UDim2.new(0, 0, 1, 0),
-		BackgroundColor3 = win._accent1,
-		BorderSizePixel = 0,
-		ZIndex = 4,
-	}, track)
-	addCorner(fill, 3)
-	local knob = newInstance("Frame", {
-		Name = "Knob",
-		Size = UDim2.fromOffset(16, 16),
-		Position = UDim2.new(0, 0.5, 0.5, 0),
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		BackgroundColor3 = WHITE,
-		BorderSizePixel = 0,
-		ZIndex = 6,
-	}, track)
+local trackFrame = newInstance("Frame", {
+    Name = "Track",
+    Size = UDim2.new(1, -20, 0, 6),
+    Position = UDim2.new(0, 10, 0, trackY),
+    AnchorPoint = Vector2.new(0, 0.5),
+    BackgroundColor3 = win._activeTheme.ToggleOff,
+    BorderSizePixel = 0,
+    ZIndex = 3,
+}, row)
+addCorner(trackFrame, 3)
+lib:_bind(win, trackFrame, "BackgroundColor3", "ToggleOff")
+local fill = newInstance("Frame", {
+    Name = "Fill",
+    Size = UDim2.new(0, 0, 1, 0),
+    BackgroundColor3 = win._accent1,
+    BorderSizePixel = 0,
+    ZIndex = 4,
+}, trackFrame)
+addCorner(fill, 3)
+local knob = newInstance("Frame", {
+    Name = "Knob",
+    Size = UDim2.fromOffset(16, 16),
+    Position = UDim2.new(0, 0.5, 0.5, 0),
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    BackgroundColor3 = WHITE,
+    BorderSizePixel = 0,
+    ZIndex = 6,
+}, trackFrame)
 	addCorner(knob, 8)
 	local knobStroke = addStroke(knob, win._accent1, 2, 0)
 	local hit = newInstance("TextButton", {
