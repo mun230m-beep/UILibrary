@@ -13,7 +13,6 @@
 	with gradients plus a smoothly animated Rainbow theme, buttons, toggles, sliders,
 	dropdowns (single and multi), text boxes, keybinds, labels, color pickers, sections,
 	head name tag (text, color, size), FPS and ping counters, and an auto Settings tab.
-
 	All source is ASCII. Client-side only. No external dependencies.
 ]]
 
