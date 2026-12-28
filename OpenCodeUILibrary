@@ -503,7 +503,7 @@ function UILibrary:SetFlag(flag, value, silent)
 	end
 	for _, entry in ipairs(owners) do
 		if entry.win._alive and entry.comp and entry.comp.Set then
-			entry.comp:Set(value, silent ~= false)
+			entry.comp:Set(value, silent == true)
 			return true
 		end
 	end
@@ -681,7 +681,14 @@ end
 
 function UILibrary:_ensureHud()
 	if self._hud and self._hud.gui and self._hud.gui.Parent then
-		return self._hud
+		if self._hud.win and self._hud.win._alive then
+			return self._hud
+		end
+		-- The window that owned the HUD was destroyed; rebuild for a live window.
+		pcall(function()
+			self._hud.gui:Destroy()
+		end)
+		self._hud = nil
 	end
 	local win = self._activeWindow
 	if not win or not win._alive then
@@ -1001,6 +1008,9 @@ function Window:_setFlag(flag, value)
 end
 
 function Window:_registerFlag(flag, comp, default)
+	local def = copyValue(default)
+	comp._default = def
+	self._resetEntries[#self._resetEntries + 1] = { comp = comp, default = def }
 	if not flag then return end
 	local owners = UILibrary._flagOwners[flag]
 	if not owners then
@@ -1009,9 +1019,6 @@ function Window:_registerFlag(flag, comp, default)
 	end
 	owners[#owners + 1] = { win = self, comp = comp }
 	self._flagRefs[#self._flagRefs + 1] = { flag = flag, comp = comp }
-	local def = copyValue(default)
-	comp._default = def
-	self._resetEntries[#self._resetEntries + 1] = { comp = comp, default = def }
 end
 
 function Window:_registerReset(comp, default)
@@ -1063,7 +1070,7 @@ function Window:SetFlag(flag, value, silent)
 	UILibrary.Flags[flag] = v
 	for _, entry in ipairs(self._flagRefs) do
 		if entry.flag == flag and entry.comp and entry.comp.Set then
-			entry.comp:Set(value, silent ~= false)
+			entry.comp:Set(value, silent == true)
 			break
 		end
 	end
@@ -1379,6 +1386,7 @@ function Window:CreateTab(name, opts)
 		Description = opts.Description or opts.Subtitle,
 		Icon = opts.Icon,
 		Index = #self._tabs + 1,
+		_internal = opts._internal == true,
 		_active = false,
 		_destroyed = false,
 		Sections = {},
@@ -1527,6 +1535,7 @@ function Window:_buildFrame()
 		Size = UDim2.new(1, 0, 0, 66),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
+		Active = true,
 		ZIndex = 4,
 	}, sidebar)
 	win._brand = brand
@@ -1637,6 +1646,7 @@ function Window:_buildFrame()
 		Position = UDim2.new(0, sw, 0, 0),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
+		Active = true,
 		ClipsDescendants = true,
 		ZIndex = 2,
 	}, panel)
@@ -1884,8 +1894,8 @@ function UILibrary:CreateWindow(title, opts)
 
 	win:_buildFrame()
 	self:_buildSettings(win)
-	self:_updateLayout(win)
-	self:_syncExternalSettings()
+	win:_updateLayout()
+	win:_syncExternalSettings()
 	if not win._activeTab and win.SettingsTab then
 		win:SelectTab(win.SettingsTab)
 	end
@@ -2547,7 +2557,7 @@ function Section:AddSlider(opts)
 		ZIndex = 3,
 	}, row)
 	local trackY = win.Mobile and 40 or 36
-	local trackFrame = newInstance("Frame", {
+	local trackBar = newInstance("Frame", {
 		Name = "Track",
 		Size = UDim2.new(1, -20, 0, 6),
 		Position = UDim2.new(0, 10, 0, trackY),
@@ -2556,15 +2566,15 @@ function Section:AddSlider(opts)
 		BorderSizePixel = 0,
 		ZIndex = 3,
 	}, row)
-	addCorner(trackFrame, 3)
-	lib:_bind(win, trackFrame, "BackgroundColor3", "ToggleOff")
+	addCorner(trackBar, 3)
+	lib:_bind(win, trackBar, "BackgroundColor3", "ToggleOff")
 	local fill = newInstance("Frame", {
 		Name = "Fill",
 		Size = UDim2.new(0, 0, 1, 0),
 		BackgroundColor3 = win._accent1,
 		BorderSizePixel = 0,
 		ZIndex = 4,
-	}, trackFrame)
+	}, trackBar)
 	addCorner(fill, 3)
 	local knob = newInstance("Frame", {
 		Name = "Knob",
@@ -2574,7 +2584,7 @@ function Section:AddSlider(opts)
 		BackgroundColor3 = WHITE,
 		BorderSizePixel = 0,
 		ZIndex = 6,
-	}, trackFrame)
+	}, trackBar)
 	addCorner(knob, 8)
 	local knobStroke = addStroke(knob, win._accent1, 2, 0)
 	local hit = newInstance("TextButton", {
@@ -3857,6 +3867,13 @@ function UILibrary:_buildSettings(win)
 		end,
 	})
 	win._themeDropdown = themeDd
+	-- Reset Saved Settings always returns the theme to the library default.
+	themeDd._default = "Dark"
+	for _, entry in ipairs(win._resetEntries) do
+		if entry.comp == themeDd then
+			entry.default = "Dark"
+		end
+	end
 
 	tab:AddSection({ Text = "HUD Counters", Subtitle = "Shown at the top center of the screen" })
 	tab:AddLabel({
