@@ -1,5 +1,5 @@
 --[[
-    UILibrary v2.1 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
+    UILibrary v2.1.1 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
     Design: flat dark neutral surfaces, hairline borders, one accent colour used only for
     state (switch ON, active tab, selected item, slider fill). No emoji, no heavy gradients.
 
@@ -22,9 +22,8 @@
                      AddDivider, AddTag, AddSearch
     Library methods: CreateWindow(title, opts), Notify(opts), GetFlag, SetFlag, SaveConfig,
                      AddLocale(code, map), SetLocale(code), SetTheme(name), Popup(opts), DestroyAll()
-    Window opts:     Size = {X=, Y=}, ConfigName = "...", LoadingScreen = true/false,
-                     LoadingTime = 0.9, Settings = true/false, ToggleKey = "LeftControl",
-                     Responsive = true, Scale = 1, Locale = "en"
+    Window opts:     Size = {X=, Y=}, ConfigName = "...", Settings = true/false,
+                     ToggleKey = "LeftControl", Responsive = true, Scale = 1, Locale = "en"
 
     Drag the title bar to move the window. Drag the bottom-right corner grip to resize it
     (the size is saved in the config). The UI auto-scales to fit phones and PCs.
@@ -39,7 +38,7 @@ local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
 
 local UILibrary = {}
-UILibrary.Version = "2.1.0"
+UILibrary.Version = "2.1.1"
 UILibrary.Themes = { "Dark", "Midnight", "Rose", "Emerald", "Amber", "Mono", "Custom", "Rainbow" }
 
 -- =========================================================================
@@ -1771,82 +1770,6 @@ local TAB_METHODS = {
 }
 
 -- =========================================================================
--- loading screen (wave bars + progress + fade out)
--- =========================================================================
-local function showLoadingScreen(title, duration, accentColor, onDone)
-    local pg = lp:FindFirstChild("PlayerGui")
-    if not pg then
-        if onDone then
-            onDone()
-        end
-        return function() end
-    end
-    local g = mk("ScreenGui", { Name = "UILibrary_Loading", DisplayOrder = 200, ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, pg)
-    g:SetAttribute("UILibraryOwned", true)
-    g:SetAttribute("UILibraryOwner", TOKEN)
-    local root = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(13, 14, 18), BorderSizePixel = 0 }, g)
-    local box = mk("Frame", { Size = UDim2.fromOffset(260, 120), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1 }, root)
-    local titleLbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 26), Position = UDim2.fromOffset(0, 4), BackgroundTransparency = 1, Text = tostring(title), Font = FONT_BOLD, TextSize = 19, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd }, box)
-    local subLbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(0, 32), BackgroundTransparency = 1, Text = translate(UILibrary._defaultLocale, "loading interface"), Font = FONT, TextSize = 11, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Center }, box)
-    local waveBars = {}
-    local barW, gap, count = 3, 3, 7
-    local totalW = count * barW + (count - 1) * gap
-    for i = 1, count do
-        local bar = mk("Frame", { Size = UDim2.fromOffset(barW, 6), Position = UDim2.fromOffset((260 - totalW) / 2 + (i - 1) * (barW + gap), 78), BackgroundColor3 = accentColor, BorderSizePixel = 0 }, box)
-        round(bar, 1)
-        waveBars[i] = bar
-    end
-    local track = mk("Frame", { Size = UDim2.fromOffset(220, 3), Position = UDim2.fromOffset(20, 96), BackgroundColor3 = C.switchOff, BorderSizePixel = 0 }, box)
-    round(track, 1)
-    local fill = mk("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = accentColor, BorderSizePixel = 0 }, track)
-    round(fill, 1)
-    local alive = true
-    local waveT = 0
-    local conn = RunService.RenderStepped:Connect(function(dt)
-        if not alive then
-            return
-        end
-        waveT += dt
-        for i, bar in ipairs(waveBars) do
-            local h = 5 + (math.sin(waveT * 6 + i * 0.75) * 0.5 + 0.5) * 9
-            bar.Size = UDim2.fromOffset(barW, h)
-            bar.Position = UDim2.fromOffset((260 - totalW) / 2 + (i - 1) * (barW + gap), 80 - h)
-        end
-    end)
-    TweenService:Create(fill, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Size = UDim2.new(1, 0, 1, 0) }):Play()
-    local function finish()
-        if not alive then
-            return
-        end
-        alive = false
-        pcall(function()
-            conn:Disconnect()
-        end)
-        local fi = TweenInfo.new(0.2)
-        TweenService:Create(root, fi, { BackgroundTransparency = 1 }):Play()
-        TweenService:Create(titleLbl, fi, { TextTransparency = 1 }):Play()
-        TweenService:Create(subLbl, fi, { TextTransparency = 1 }):Play()
-        for _, bar in ipairs(waveBars) do
-            TweenService:Create(bar, fi, { BackgroundTransparency = 1 }):Play()
-        end
-        TweenService:Create(track, fi, { BackgroundTransparency = 1 }):Play()
-        TweenService:Create(fill, fi, { BackgroundTransparency = 1 }):Play()
-        task.delay(0.24, function()
-            if g and g.Parent then
-                pcall(function()
-                    g:Destroy()
-                end)
-            end
-            if onDone then
-                onDone()
-            end
-        end)
-    end
-    task.delay(duration + 0.1, finish)
-    return finish
-end
-
--- =========================================================================
 -- settings tab (auto-added unless the script makes its own "Settings" tab)
 -- =========================================================================
 local function buildSettings(win)
@@ -2016,14 +1939,16 @@ local function createWindow(title, opts)
     gui:SetAttribute("UILibraryOwner", TOKEN)
     win._gui = gui
 
-    local shadow = mk("Frame", { Name = "Shadow", Size = UDim2.fromOffset(W, H), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = C.black, BackgroundTransparency = 0.55, BorderSizePixel = 0, Visible = false, ZIndex = 0 }, gui)
+    local shadow = mk("Frame", { Name = "Shadow", Size = UDim2.fromOffset(W, H), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = C.black, BackgroundTransparency = 0.62, BorderSizePixel = 0, Visible = false, Active = false, ZIndex = 0 }, gui)
     round(shadow, 14)
+    local shadowScale = mk("UIScale", {}, shadow)
     local frame = mk("Frame", { Name = "Main", Size = UDim2.fromOffset(W, H), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = C.bg, BorderSizePixel = 0, Visible = false, ZIndex = 1 }, gui)
     round(frame, 10)
     border(frame, 0.9)
     local uiScale = mk("UIScale", {}, frame)
     win._frame = frame
     win._shadow = shadow
+    win._shadowScale = shadowScale
     win._scale = uiScale
 
     -- localization helpers
@@ -2255,6 +2180,7 @@ local function createWindow(title, opts)
         end
         win._scaleBase = s
         uiScale.Scale = s
+        shadowScale.Scale = s
         if win._moved then
             local halfW = bw * s * 0.5
             local halfH = bh * s * 0.5
@@ -2284,7 +2210,9 @@ local function createWindow(title, opts)
         syncShadow()
         if frame.Visible then
             uiScale.Scale = win._scaleBase * 0.97
+            shadowScale.Scale = win._scaleBase * 0.97
             tween(uiScale, 0.16, { Scale = win._scaleBase })
+            tween(shadowScale, 0.16, { Scale = win._scaleBase })
         end
     end))
     syncShadow()
@@ -2810,9 +2738,6 @@ local function createWindow(title, opts)
         pcall(function()
             self:SaveConfig()
         end)
-        if self._loaderFinish then
-            pcall(self._loaderFinish)
-        end
         for _, c in ipairs(self._conns) do
             pcall(function()
                 c:Disconnect()
@@ -2956,16 +2881,7 @@ local function createWindow(title, opts)
         end)
     end
 
-    if opts.LoadingScreen == false then
-        win:Show()
-    else
-        local dur = tonumber(opts.LoadingTime) or 0.9
-        win._loaderFinish = showLoadingScreen(title, dur, win._accent, function()
-            if not win._destroyed then
-                win:Show()
-            end
-        end)
-    end
+    win:Show()
     return win
 end
 
