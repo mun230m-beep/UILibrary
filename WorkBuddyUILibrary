@@ -1,6 +1,5 @@
-
 --[[
-    UILibrary v2.0 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
+    UILibrary v2.1 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
     Design: flat dark neutral surfaces, hairline borders, one accent colour used only for
     state (switch ON, active tab, selected item, slider fill). No emoji, no heavy gradients.
 
@@ -8,18 +7,27 @@
         local UILibrary = loadstring(game:HttpGet("https://raw.githubusercontent.com/<user>/<repo>/main/UILibrary.lua"))()
         local Window = UILibrary:CreateWindow("My Script", { Size = { X = 600, Y = 400 } })
         local MainTab = Window:CreateTab("Main", "home")
+        MainTab:AddSection({ Text = "Components" })
         MainTab:AddButton({ Text = "Click Me!", Callback = function() print("Button clicked!") end })
         MainTab:AddToggle({ Text = "Enable Feature", Default = false, Callback = function(v) print("Toggle:", v) end })
 
     Window methods:  CreateTab(name, icon), SelectTab(name), BuildSettings(), Notify(opts),
-                     Show(), Hide(), Toggle(), SetFlag(name, value), GetFlag(name, default),
-                     SaveConfig(), ResetConfig(), Destroy()
-    Tab methods:     AddButton, AddToggle, AddSlider, AddDropdown, AddTextBox, AddKeybind,
-                     AddLabel, AddSection
-    Library methods: CreateWindow(title, opts), Notify(opts), GetFlag(name, default),
-                     SetFlag(name, value), SaveConfig(), DestroyAll()
+                     Popup(opts), Confirm(opts), Show(), Hide(), Toggle(),
+                     SetFlag(name, value), GetFlag(name, default), SetSize(w, h), GetSize(),
+                     SetScale(scale | "auto"), SetLocale(code), SetTheme(name),
+                     SaveConfig(), LoadConfig(), ResetConfig(), ExportConfig(), ImportConfig(str),
+                     ClearNotifications(), Destroy()
+    Tab methods:     AddSection, AddLabel/AddText, AddButton, AddToggle, AddSlider, AddDropdown,
+                     AddTextBox/AddInput, AddKeybind, AddColorPicker, AddStat, AddProgress,
+                     AddDivider, AddTag, AddSearch
+    Library methods: CreateWindow(title, opts), Notify(opts), GetFlag, SetFlag, SaveConfig,
+                     AddLocale(code, map), SetLocale(code), SetTheme(name), Popup(opts), DestroyAll()
     Window opts:     Size = {X=, Y=}, ConfigName = "...", LoadingScreen = true/false,
-                     LoadingTime = 0.9, Settings = true/false, ToggleKey = "LeftControl"
+                     LoadingTime = 0.9, Settings = true/false, ToggleKey = "LeftControl",
+                     Responsive = true, Scale = 1, Locale = "en"
+
+    Drag the title bar to move the window. Drag the bottom-right corner grip to resize it
+    (the size is saved in the config). The UI auto-scales to fit phones and PCs.
 ]]
 
 local TweenService = game:GetService("TweenService")
@@ -31,8 +39,8 @@ local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
 
 local UILibrary = {}
-UILibrary.Version = "2.0.0"
-UILibrary.Themes = { "Dark", "Midnight", "Rose", "Emerald", "Amber", "Mono", "Rainbow" }
+UILibrary.Version = "2.1.0"
+UILibrary.Themes = { "Dark", "Midnight", "Rose", "Emerald", "Amber", "Mono", "Custom", "Rainbow" }
 
 -- =========================================================================
 -- palette (neutral dark scale + one accent)
@@ -82,6 +90,131 @@ local NAMETAG_COLORS = {
 }
 
 -- =========================================================================
+-- icons (monochrome text glyphs, no colour emoji) + asset ids
+-- =========================================================================
+local ICONS = {
+    home = "⌂", settings = "≡", user = "○", users = "○", folder = "▤", file = "▤",
+    star = "★", bolt = "ϟ", flash = "ϟ", search = "⌕", info = "i", warning = "!",
+    error = "×", check = "✓", close = "×", plus = "+", minus = "−", gift = "▣",
+    egg = "◯", pet = "●", coin = "◎", chest = "▥", shield = "⬡", map = "▦",
+    globe = "◎", clock = "◷", tag = "◆", list = "☰", grid = "▦", dot = "•",
+    arrow = "→", music = "♪", lock = "▣", key = "◇", target = "◎", flag = "⚑",
+    box = "▣", tool = "✎", play = "▸", pause = "▮", save = "▣", trash = "×",
+}
+UILibrary.Icons = ICONS
+
+local function resolveIcon(icon)
+    if type(icon) == "number" then
+        return "asset", "rbxassetid://" .. tostring(icon)
+    end
+    if type(icon) ~= "string" or icon == "" then
+        return nil, nil
+    end
+    if icon:find("^rbxasset") then
+        return "asset", icon
+    end
+    if icon:match("^%d+$") then
+        return "asset", "rbxassetid://" .. icon
+    end
+    local glyph = ICONS[icon] or icon
+    if #glyph <= 3 then
+        return "glyph", glyph
+    end
+    return nil, nil
+end
+
+-- =========================================================================
+-- localization (English keys -> translated strings)
+-- =========================================================================
+local LOCALES = {
+    en = {},
+    ar = {
+        ["Settings"] = "الإعدادات",
+        ["Appearance"] = "المظهر",
+        ["Theme"] = "السمة",
+        ["Accent Color"] = "لون التمييز",
+        ["Rainbow Accent"] = "لون قوس قزح",
+        ["Stream-Proof Mode"] = "وضع إخفاء البث",
+        ["Show FPS & Ping"] = "عرض FPS والبنق",
+        ["Interface"] = "الواجهة",
+        ["Language"] = "اللغة",
+        ["Auto Scale (fit screen)"] = "تحجيم تلقائي (يناسب الشاشة)",
+        ["UI Scale"] = "حجم الواجهة",
+        ["Toggle UI Keybind"] = "مفتاح إظهار الواجهة",
+        ["Reset Window Size"] = "إعادة حجم النافذة",
+        ["Head Nametag"] = "اسم فوق الرأس",
+        ["Enable Nametag"] = "تشغيل الاسم",
+        ["Nametag Text"] = "نص الاسم",
+        ["Nametag Color"] = "لون الاسم",
+        ["Custom Color (#rrggbb)"] = "لون مخصص (#rrggbb)",
+        ["Nametag Size"] = "حجم الاسم",
+        ["Configuration"] = "الإعدادات المحفوظة",
+        ["Auto Save"] = "حفظ تلقائي",
+        ["Save Config"] = "حفظ الإعدادات",
+        ["Reset Config"] = "إعادة تعيين الإعدادات",
+        ["Unload UI (clean up)"] = "إغلاق الواجهة (تنظيف)",
+        ["Confirm"] = "تأكيد",
+        ["Cancel"] = "إلغاء",
+        ["Done"] = "تم",
+        ["Color"] = "اللون",
+        ["Search..."] = "بحث...",
+        ["Select..."] = "اختر...",
+        ["None"] = "لا شيء",
+        ["No options"] = "لا توجد خيارات",
+        ["Config"] = "الإعدادات",
+        ["Settings saved"] = "تم حفظ الإعدادات",
+        ["Settings reset to defaults"] = "تمت إعادة الإعدادات للافتراضي",
+        ["loading interface"] = "جاري تحميل الواجهة",
+        ["OK"] = "حسناً",
+    },
+}
+UILibrary.Locales = { en = "English", ar = "العربية" }
+local DEFAULT_LOCALE = "en"
+UILibrary._defaultLocale = DEFAULT_LOCALE
+
+local function localeCode(v)
+    if type(v) ~= "string" then
+        return nil
+    end
+    if LOCALES[v] then
+        return v
+    end
+    for code, name in pairs(UILibrary.Locales) do
+        if name == v then
+            return code
+        end
+    end
+    return nil
+end
+
+local function localeNames()
+    local names = {}
+    for _, nm in pairs(UILibrary.Locales) do
+        names[#names + 1] = nm
+    end
+    table.sort(names)
+    return names
+end
+
+local function translate(locale, text)
+    local map = LOCALES[locale or DEFAULT_LOCALE]
+    if map and map[text] then
+        return map[text]
+    end
+    return text
+end
+
+function UILibrary:AddLocale(code, map)
+    if type(code) ~= "string" or type(map) ~= "table" then
+        return
+    end
+    LOCALES[code] = LOCALES[code] or {}
+    for k, v in pairs(map) do
+        LOCALES[code][k] = v
+    end
+end
+
+-- =========================================================================
 -- instance helpers
 -- =========================================================================
 local function mk(class, props, parent)
@@ -120,6 +253,10 @@ local function parseHex(str)
         end
     end
     return nil
+end
+
+local function toHex(c)
+    return string.format("#%02x%02x%02x", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
 end
 
 -- =========================================================================
@@ -281,6 +418,10 @@ local function closePopup(win)
     if win._popup then
         win._popup.Visible = false
     end
+    if win._picker then
+        win._picker.Visible = false
+    end
+    win._pickerOwner = nil
 end
 
 local function writeFlag(win, flag, value)
@@ -293,9 +434,12 @@ local function writeFlag(win, flag, value)
     end
 end
 
-local function createRow(win, page, height)
+local function createRow(win, page, height, searchText)
     local row = mk("TextButton", { Size = UDim2.new(1, 0, 0, height or 36), BackgroundColor3 = C.rowHover, BackgroundTransparency = 1, Text = "", AutoButtonColor = false, LayoutOrder = nextOrder(win) }, page)
     round(row, 6)
+    if searchText ~= nil then
+        row:SetAttribute("UILibSearch", string.lower(win:_t(tostring(searchText))))
+    end
     row.MouseEnter:Connect(function()
         tween(row, 0.12, { BackgroundTransparency = 0 })
     end)
@@ -360,6 +504,20 @@ local function formatValue(v)
     return string.format("%.2f", v)
 end
 
+-- lets component APIs be called both as api.Set(v, true) and api:Set(v, true)
+local function allowColon(api)
+    local raw = api.Set
+    if not raw then
+        return
+    end
+    api.Set = function(a, b, c)
+        if a == api then
+            return raw(b, c)
+        end
+        return raw(a, b)
+    end
+end
+
 -- =========================================================================
 -- notifications (toasts)
 -- =========================================================================
@@ -394,8 +552,15 @@ local function notify(win, a, b, c)
     round(toast, 8)
     border(toast, 0.88)
     mk("Frame", { Size = UDim2.new(0, 3, 1, 0), BackgroundColor3 = barColor, BorderSizePixel = 0, ZIndex = 3 }, toast)
-    mk("TextLabel", { Size = UDim2.new(1, -24, 0, 16), Position = UDim2.fromOffset(14, 9), BackgroundTransparency = 1, Text = tostring(opts.Title or ntype), Font = FONT_BOLD, TextSize = 12, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3 }, toast)
-    mk("TextLabel", { Size = UDim2.new(1, -24, 0, 20), Position = UDim2.fromOffset(14, 26), BackgroundTransparency = 1, Text = tostring(opts.Text or ""), Font = FONT, TextSize = 11, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3 }, toast)
+    local titleText = win:_t(tostring(opts.Title or ntype))
+    if opts.Icon then
+        local k, glyph = resolveIcon(opts.Icon)
+        if k == "glyph" then
+            titleText = glyph .. "  " .. titleText
+        end
+    end
+    mk("TextLabel", { Size = UDim2.new(1, -24, 0, 16), Position = UDim2.fromOffset(14, 9), BackgroundTransparency = 1, Text = titleText, Font = FONT_BOLD, TextSize = 12, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3 }, toast)
+    mk("TextLabel", { Size = UDim2.new(1, -24, 0, 20), Position = UDim2.fromOffset(14, 26), BackgroundTransparency = 1, Text = win:_t(tostring(opts.Text or "")), Font = FONT, TextSize = 11, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3 }, toast)
     table.insert(win._toasts, toast)
     while #win._toasts > 5 do
         local old = table.remove(win._toasts, 1)
@@ -452,7 +617,8 @@ local function buildSection(tab, opts)
     end
     local win = tab._window
     local holder = mk("Frame", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = nextOrder(win) }, tab._page)
-    mk("TextLabel", { Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(2, 2), BackgroundTransparency = 1, Text = string.upper(tostring(opts.Text or "Section")), Font = FONT_BOLD, TextSize = 11, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, holder)
+    local lbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(2, 2), BackgroundTransparency = 1, Text = "", Font = FONT_BOLD, TextSize = 11, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, holder)
+    win:_regText(lbl, opts.Text or "Section", true)
     mk("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 0, 22), BackgroundColor3 = C.white, BackgroundTransparency = 0.93, BorderSizePixel = 0 }, holder)
     return holder
 end
@@ -462,23 +628,24 @@ local function buildLabel(tab, opts)
         opts = { Text = tostring(opts or "") }
     end
     local win = tab._window
-    local text = tostring(opts.Text or "")
-    local lbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Text = (win._streamProof and opts.Sensitive) and "********" or text, Font = FONT, TextSize = 12, TextColor3 = opts.Color or C.sub, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, LayoutOrder = nextOrder(win) }, tab._page)
+    local lbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Text = "", Font = FONT, TextSize = 12, TextColor3 = opts.Color or C.sub, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, LayoutOrder = nextOrder(win) }, tab._page)
+    local rec = win:_regText(lbl, opts.Text or "")
     local api = {}
     function api.Set(t)
-        text = tostring(t or "")
-        lbl.Text = (win._streamProof and opts.Sensitive) and "********" or text
+        rec.key = tostring(t or "")
+        lbl.Text = (win._streamProof and opts.Sensitive) and "********" or win:_t(rec.key)
     end
     function api.SetColor(c)
         lbl.TextColor3 = c
     end
     function api.Get()
-        return text
+        return win:_t(rec.key)
     end
     if opts.Sensitive then
         table.insert(win._sensitive, { lbl = lbl, get = function()
-            return text
+            return win:_t(rec.key)
         end })
+        win:_applyStreamProof()
     end
     return api
 end
@@ -491,7 +658,8 @@ local function buildButton(tab, opts)
     local b = mk("TextButton", { Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = C.surface, Text = "", AutoButtonColor = false, LayoutOrder = nextOrder(win), ClipsDescendants = true }, tab._page)
     round(b, 6)
     border(b, 0.92)
-    local lbl = mk("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = tostring(opts.Text or "Button"), Font = FONT_BOLD, TextSize = 13, TextColor3 = C.text, ZIndex = 3 }, b)
+    local lbl = mk("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", Font = FONT_BOLD, TextSize = 13, TextColor3 = C.text, ZIndex = 3 }, b)
+    local lblRec = win:_regText(lbl, opts.Text or "Button")
     local shimmer = mk("Frame", { Size = UDim2.new(0.3, 0, 1, 0), Position = UDim2.new(-0.4, 0, 0, 0), BackgroundColor3 = C.white, BackgroundTransparency = 0, BorderSizePixel = 0, ZIndex = 2 }, b)
     mk("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.9), NumberSequenceKeypoint.new(1, 1) }), Rotation = 15 }, shimmer)
     local sweeping = false
@@ -544,7 +712,8 @@ local function buildButton(tab, opts)
     end)
     local api = {}
     function api.SetText(t)
-        lbl.Text = tostring(t or "")
+        lblRec.key = tostring(t or "")
+        lbl.Text = win:_t(lblRec.key)
     end
     return api
 end
@@ -554,8 +723,9 @@ local function buildToggle(tab, opts)
         opts = { Text = tostring(opts or "Toggle") }
     end
     local win = tab._window
-    local row = createRow(win, tab._page, 36)
-    rowLabel(row, opts.Text or "Toggle", 62)
+    local row = createRow(win, tab._page, 36, opts.Text or "Toggle")
+    local rowLbl = rowLabel(row, "", 62)
+    win:_regText(rowLbl, opts.Text or "Toggle")
     local pill = mk("Frame", { Size = UDim2.fromOffset(36, 20), Position = UDim2.new(1, -46, 0.5, -10), BackgroundColor3 = C.switchOff, BorderSizePixel = 0, ZIndex = 2 }, row)
     round(pill, 10)
     local knob = mk("Frame", { Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(2, 2), BackgroundColor3 = C.text, BorderSizePixel = 0, ZIndex = 3 }, pill)
@@ -607,6 +777,7 @@ local function buildToggle(tab, opts)
             pcall(opts.Callback, state)
         end)
     end
+    allowColon(api)
     return api
 end
 
@@ -624,8 +795,9 @@ local function buildSlider(tab, opts)
     if step <= 0 then
         step = 1
     end
-    local row = createRow(win, tab._page, 50)
-    mk("TextLabel", { Size = UDim2.new(1, -76, 0, 18), Position = UDim2.fromOffset(10, 7), BackgroundTransparency = 1, Text = tostring(opts.Text or "Slider"), Font = FONT, TextSize = 13, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2 }, row)
+    local row = createRow(win, tab._page, 50, opts.Text or "Slider")
+    local titleLbl = mk("TextLabel", { Size = UDim2.new(1, -76, 0, 18), Position = UDim2.fromOffset(10, 7), BackgroundTransparency = 1, Text = "", Font = FONT, TextSize = 13, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2 }, row)
+    win:_regText(titleLbl, opts.Text or "Slider")
     local valLbl = mk("TextLabel", { Size = UDim2.fromOffset(60, 18), Position = UDim2.new(1, -68, 0, 7), BackgroundTransparency = 1, Text = "0", Font = FONT, TextSize = 12, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 2 }, row)
     local track = mk("Frame", { Size = UDim2.new(1, -20, 0, 4), Position = UDim2.fromOffset(10, 34), BackgroundColor3 = C.switchOff, BorderSizePixel = 0, ZIndex = 2 }, row)
     round(track, 2)
@@ -704,6 +876,7 @@ local function buildSlider(tab, opts)
             pcall(opts.Callback, value)
         end)
     end
+    allowColon(api)
     return api
 end
 
@@ -714,8 +887,9 @@ local function buildDropdown(tab, opts)
     local win = tab._window
     local multi = opts.Multi == true
     local options = normalizeOptions(opts.Options)
-    local row = createRow(win, tab._page, 36)
-    rowLabel(row, opts.Text or "Dropdown", 170)
+    local row = createRow(win, tab._page, 36, opts.Text or "Dropdown")
+    local rowLbl = rowLabel(row, "", 170)
+    win:_regText(rowLbl, opts.Text or "Dropdown")
     local valLbl = mk("TextLabel", { Size = UDim2.fromOffset(150, 36), Position = UDim2.new(1, -158, 0, 0), BackgroundTransparency = 1, Text = "", Font = FONT, TextSize = 13, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Right, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2 }, row)
     local selected
     local function displayText()
@@ -738,10 +912,10 @@ local function buildDropdown(tab, opts)
                     names[#names + 1] = tostring(k)
                 end
             end
-            return #names == 0 and "None" or table.concat(names, ", ")
+            return #names == 0 and win:_t("None") or table.concat(names, ", ")
         end
         if selected == nil then
-            return "Select..."
+            return win:_t("Select...")
         end
         return tostring(selected)
     end
@@ -830,7 +1004,7 @@ local function buildDropdown(tab, opts)
         end
         placePopup(win, row, #options, multi and 34 or 0)
         if #options == 0 then
-            mk("TextLabel", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Text = "No options", Font = FONT, TextSize = 12, TextColor3 = C.muted, ZIndex = 62, LayoutOrder = 1 }, win._popup)
+            mk("TextLabel", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Text = win:_t("No options"), Font = FONT, TextSize = 12, TextColor3 = C.muted, ZIndex = 62, LayoutOrder = 1 }, win._popup)
             win._popup.Visible = true
             return
         end
@@ -921,7 +1095,7 @@ local function buildDropdown(tab, opts)
             end
         end
         if multi then
-            local done = mk("TextButton", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.surface, Text = "Done", Font = FONT_BOLD, TextSize = 12, TextColor3 = C.text, AutoButtonColor = false, ZIndex = 61, LayoutOrder = #options + 1 }, win._popup)
+            local done = mk("TextButton", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.surface, Text = win:_t("Done"), Font = FONT_BOLD, TextSize = 12, TextColor3 = C.text, AutoButtonColor = false, ZIndex = 61, LayoutOrder = #options + 1 }, win._popup)
             round(done, 5)
             border(done, 0.92)
             done.MouseButton1Click:Connect(function()
@@ -954,6 +1128,7 @@ local function buildDropdown(tab, opts)
             pcall(opts.Callback, out)
         end)
     end
+    allowColon(api)
     return api
 end
 
@@ -962,8 +1137,9 @@ local function buildTextBox(tab, opts)
         opts = { Text = tostring(opts or "TextBox") }
     end
     local win = tab._window
-    local row = createRow(win, tab._page, 36)
-    rowLabel(row, opts.Text or "TextBox", 190)
+    local row = createRow(win, tab._page, 36, opts.Text or "TextBox")
+    local rowLbl = rowLabel(row, "", 190)
+    win:_regText(rowLbl, opts.Text or "TextBox")
     local box = mk("TextBox", { Size = UDim2.fromOffset(160, 28), Position = UDim2.new(1, -170, 0.5, -14), BackgroundColor3 = C.input, Font = FONT, TextSize = 13, TextColor3 = C.text, PlaceholderText = tostring(opts.Placeholder or ""), PlaceholderColor3 = C.muted, Text = "", ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, row)
     round(box, 6)
     local bst = mk("UIStroke", { Color = C.white, Transparency = 0.9, Thickness = 1 }, box)
@@ -1009,6 +1185,7 @@ local function buildTextBox(tab, opts)
             pcall(opts.Callback, box.Text)
         end)
     end
+    allowColon(api)
     return api
 end
 
@@ -1017,8 +1194,9 @@ local function buildKeybind(tab, opts)
         opts = { Text = tostring(opts or "Keybind") }
     end
     local win = tab._window
-    local row = createRow(win, tab._page, 36)
-    rowLabel(row, opts.Text or "Keybind", 104)
+    local row = createRow(win, tab._page, 36, opts.Text or "Keybind")
+    local rowLbl = rowLabel(row, "", 104)
+    win:_regText(rowLbl, opts.Text or "Keybind")
     local badge = mk("Frame", { Size = UDim2.fromOffset(86, 24), Position = UDim2.new(1, -96, 0.5, -12), BackgroundColor3 = C.surface, BorderSizePixel = 0, ZIndex = 2 }, row)
     round(badge, 6)
     local bst = mk("UIStroke", { Color = C.white, Transparency = 0.9, Thickness = 1 }, badge)
@@ -1075,6 +1253,501 @@ local function buildKeybind(tab, opts)
             pcall(opts.Callback, key)
         end)
     end
+    allowColon(api)
+    return api
+end
+
+local function buildDivider(tab, opts)
+    if type(opts) ~= "table" then
+        opts = { Text = opts ~= nil and tostring(opts) or nil }
+    end
+    local win = tab._window
+    local hasText = opts.Text ~= nil and tostring(opts.Text) ~= ""
+    local holder = mk("Frame", { Size = UDim2.new(1, 0, 0, hasText and 22 or 10), BackgroundTransparency = 1, LayoutOrder = nextOrder(win) }, tab._page)
+    if hasText then
+        local lbl = mk("TextLabel", { Size = UDim2.fromOffset(60, 22), BackgroundTransparency = 1, Text = "", Font = FONT, TextSize = 11, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, holder)
+        win:_regText(lbl, opts.Text)
+        local w = math.clamp(#lbl.Text * 6.4 + 14, 30, 170)
+        lbl.Size = UDim2.fromOffset(w, 22)
+        mk("Frame", { Size = UDim2.new(1, -(w + 10), 0, 1), Position = UDim2.new(0, w + 8, 0, 11), BackgroundColor3 = C.white, BackgroundTransparency = 0.93, BorderSizePixel = 0 }, holder)
+    else
+        mk("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 0, 5), BackgroundColor3 = C.white, BackgroundTransparency = 0.93, BorderSizePixel = 0 }, holder)
+    end
+    return holder
+end
+
+local function buildTag(tab, opts)
+    if type(opts) ~= "table" then
+        opts = { Text = tostring(opts or "Tag") }
+    end
+    local win = tab._window
+    local hasLabel = opts.Tag ~= nil and opts.Text ~= nil
+    local pillText = tostring(opts.Tag or opts.Text or "Tag")
+    local row = createRow(win, tab._page, 34, tostring(opts.Text or pillText))
+    local lbl
+    if hasLabel then
+        lbl = rowLabel(row, "", 120)
+        win:_regText(lbl, opts.Text)
+    end
+    local function pillWidth(s)
+        return math.clamp(#tostring(s) * 6.6 + 18, 30, 150)
+    end
+    local col = opts.Color or win._accent
+    local pill = mk("Frame", { Size = UDim2.fromOffset(pillWidth(pillText), 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), BackgroundColor3 = col, BackgroundTransparency = 0.84, BorderSizePixel = 0, ZIndex = 2 }, row)
+    round(pill, 5)
+    local pst = mk("UIStroke", { Color = col, Transparency = 0.55, Thickness = 1 }, pill)
+    local txt = mk("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = pillText, Font = FONT_BOLD, TextSize = 10, TextColor3 = col, TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3 }, pill)
+    local api = { _auto = opts.Color == nil }
+    local function paintColor(c)
+        pill.BackgroundColor3 = c
+        pst.Color = c
+        txt.TextColor3 = c
+    end
+    if api._auto then
+        win:_bindAccent(function(c)
+            if api._auto then
+                paintColor(c)
+            end
+        end)
+    end
+    function api.Set(t, silent)
+        pillText = tostring(t or "")
+        txt.Text = pillText
+        pill.Size = UDim2.fromOffset(pillWidth(pillText), 20)
+    end
+    function api.SetColor(c, silent)
+        if typeof(c) == "Color3" then
+            api._auto = false
+            paintColor(c)
+        end
+    end
+    function api.Get()
+        return txt.Text
+    end
+    allowColon(api)
+    return api
+end
+
+local function buildStat(tab, opts)
+    if type(opts) ~= "table" then
+        opts = { Text = tostring(opts or "Stat") }
+    end
+    local win = tab._window
+    local hasBar = opts.Bar == true or opts.Max ~= nil
+    local rowH = hasBar and 48 or 34
+    local row = createRow(win, tab._page, rowH, opts.Text or "Stat")
+    local lbl = mk("TextLabel", { Size = UDim2.new(1, -120, 0, hasBar and 22 or 34), Position = UDim2.fromOffset(10, 0), BackgroundTransparency = 1, Text = "", Font = FONT, TextSize = 13, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2 }, row)
+    win:_regText(lbl, opts.Text or "Stat")
+    local valLbl = mk("TextLabel", { Size = UDim2.fromOffset(110, hasBar and 22 or 34), Position = UDim2.new(1, -118, 0, 0), BackgroundTransparency = 1, Text = "", Font = FONT_BOLD, TextSize = 12, TextColor3 = opts.Color or C.sub, TextXAlignment = Enum.TextXAlignment.Right, TextYAlignment = Enum.TextYAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2 }, row)
+    local value = opts.Value
+    local maxV = tonumber(opts.Max) or 100
+    local fill
+    if hasBar then
+        local track = mk("Frame", { Size = UDim2.new(1, -20, 0, 4), Position = UDim2.fromOffset(10, 34), BackgroundColor3 = C.switchOff, BorderSizePixel = 0, ZIndex = 2 }, row)
+        round(track, 2)
+        fill = mk("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = opts.BarColor or win._accent, BorderSizePixel = 0, ZIndex = 3 }, track)
+        round(fill, 2)
+        if not opts.BarColor then
+            win:_bindAccent(function(c)
+                fill.BackgroundColor3 = c
+            end)
+        end
+    end
+    local api = {}
+    local function paintBar()
+        if fill and type(value) == "number" then
+            fill.Size = UDim2.fromScale(math.clamp(value / math.max(maxV, 1e-6), 0, 1), 1)
+        end
+    end
+    local function fmt(v)
+        if type(v) == "number" then
+            local s = formatValue(v)
+            if opts.Suffix then
+                s = s .. " " .. tostring(opts.Suffix)
+            end
+            return s
+        end
+        return tostring(v == nil and "-" or v)
+    end
+    function api.Set(v, silent)
+        value = v
+        valLbl.Text = fmt(v)
+        paintBar()
+        if opts.Flag then
+            writeFlag(win, opts.Flag, v)
+        end
+        if not silent and opts.Callback then
+            task.spawn(function()
+                pcall(opts.Callback, v)
+            end)
+        end
+    end
+    function api.SetText(t)
+        valLbl.Text = tostring(t or "")
+    end
+    function api.SetMax(m)
+        maxV = tonumber(m) or maxV
+        paintBar()
+    end
+    function api.SetColor(c)
+        valLbl.TextColor3 = c
+    end
+    function api.Get()
+        return value
+    end
+    api.Set(value, true)
+    if opts.Flag then
+        win._components[opts.Flag] = { api = api, default = opts.Value, kind = "stat" }
+    end
+    allowColon(api)
+    return api
+end
+
+local function buildProgress(tab, opts)
+    if type(opts) ~= "table" then
+        opts = { Text = tostring(opts or "Progress") }
+    end
+    local win = tab._window
+    local min = tonumber(opts.Min) or 0
+    local max = tonumber(opts.Max) or 100
+    if max <= min then
+        max = min + 1
+    end
+    local row = createRow(win, tab._page, 48, opts.Text or "Progress")
+    local lbl = mk("TextLabel", { Size = UDim2.new(1, -90, 0, 20), Position = UDim2.fromOffset(10, 5), BackgroundTransparency = 1, Text = "", Font = FONT, TextSize = 13, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 2 }, row)
+    win:_regText(lbl, opts.Text or "Progress")
+    local valLbl = mk("TextLabel", { Size = UDim2.fromOffset(76, 20), Position = UDim2.new(1, -86, 0, 5), BackgroundTransparency = 1, Text = "", Font = FONT, TextSize = 12, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 2 }, row)
+    local track = mk("Frame", { Size = UDim2.new(1, -20, 0, 6), Position = UDim2.fromOffset(10, 32), BackgroundColor3 = C.switchOff, BorderSizePixel = 0, ZIndex = 2 }, row)
+    round(track, 3)
+    local fill = mk("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = opts.Color or win._accent, BorderSizePixel = 0, ZIndex = 3 }, track)
+    round(fill, 3)
+    if not opts.Color then
+        win:_bindAccent(function(c)
+            fill.BackgroundColor3 = c
+        end)
+    end
+    local value = min
+    local function paint()
+        local pct = math.clamp((value - min) / (max - min), 0, 1)
+        fill.Size = UDim2.fromScale(pct, 1)
+        if opts.ShowPercent == false then
+            local s = formatValue(value)
+            if opts.Suffix then
+                s = s .. " " .. tostring(opts.Suffix)
+            end
+            valLbl.Text = s
+        else
+            valLbl.Text = string.format("%d%%", math.floor(pct * 100 + 0.5))
+        end
+    end
+    local api = {}
+    function api.Set(v, silent)
+        value = math.clamp(tonumber(v) or min, min, max)
+        paint()
+        if opts.Flag then
+            writeFlag(win, opts.Flag, value)
+        end
+        if not silent and opts.Callback then
+            task.spawn(function()
+                pcall(opts.Callback, value)
+            end)
+        end
+    end
+    function api.Get()
+        return value
+    end
+    function api.SetMax(m)
+        max = math.max(tonumber(m) or max, min + 1)
+        paint()
+    end
+    local saved = opts.Flag and win._flags[opts.Flag] or nil
+    local def = math.clamp(tonumber(opts.Value) or tonumber(opts.Default) or min, min, max)
+    value = math.clamp(tonumber(saved) or def, min, max)
+    paint()
+    if opts.Flag then
+        win._components[opts.Flag] = { api = api, default = def, kind = "progress" }
+    end
+    if saved ~= nil and opts.Callback then
+        task.defer(function()
+            pcall(opts.Callback, value)
+        end)
+    end
+    allowColon(api)
+    return api
+end
+
+local function buildSearch(tab, opts)
+    if type(opts) ~= "table" then
+        opts = { Placeholder = tostring(opts or "Search...") }
+    end
+    local win = tab._window
+    local holder = mk("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = C.input, LayoutOrder = -1000, ZIndex = 2 }, tab._page)
+    round(holder, 6)
+    local st = mk("UIStroke", { Color = C.white, Transparency = 0.9, Thickness = 1 }, holder)
+    local box = mk("TextBox", { Size = UDim2.new(1, -20, 1, 0), Position = UDim2.fromOffset(10, 0), BackgroundTransparency = 1, Text = "", PlaceholderText = win:_t(tostring(opts.Placeholder or "Search...")), PlaceholderColor3 = C.muted, Font = FONT, TextSize = 12, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, ZIndex = 3 }, holder)
+    local function apply()
+        local q = string.lower(box.Text or "")
+        q = string.gsub(q, "^%s+", "")
+        q = string.gsub(q, "%s+$", "")
+        for _, c in ipairs(tab._page:GetChildren()) do
+            if c ~= holder then
+                local key = c:GetAttribute("UILibSearch")
+                if key ~= nil then
+                    c.Visible = (q == "" or string.find(string.lower(tostring(key)), q, 1, true) ~= nil)
+                end
+            end
+        end
+    end
+    box.Focused:Connect(function()
+        tween(st, 0.12, { Color = win._accent, Transparency = 0.2 })
+    end)
+    box.FocusLost:Connect(function()
+        tween(st, 0.14, { Color = C.white, Transparency = 0.9 })
+        apply()
+    end)
+    box:GetPropertyChangedSignal("Text"):Connect(apply)
+    local api = {}
+    function api.Set(t)
+        box.Text = tostring(t or "")
+        apply()
+    end
+    function api.Get()
+        return box.Text
+    end
+    function api.Clear()
+        box.Text = ""
+        apply()
+    end
+    allowColon(api)
+    return api
+end
+
+local PRESET_COLORS = {
+    Color3.fromRGB(92, 124, 250), Color3.fromRGB(124, 108, 255), Color3.fromRGB(240, 120, 158),
+    Color3.fromRGB(64, 198, 138), Color3.fromRGB(236, 178, 84), Color3.fromRGB(232, 104, 116),
+    Color3.fromRGB(80, 200, 230), Color3.fromRGB(240, 242, 248), Color3.fromRGB(150, 156, 170),
+    Color3.fromRGB(34, 36, 44), Color3.fromRGB(255, 110, 80), Color3.fromRGB(130, 230, 110),
+}
+
+local function ensurePickerPanel(win)
+    if win._picker and win._picker.Parent then
+        return win._picker
+    end
+    local panel = mk("Frame", { Name = "ColorPicker", Visible = false, BackgroundColor3 = C.popup, Size = UDim2.fromOffset(214, 252), BorderSizePixel = 0, ZIndex = 65, ClipsDescendants = true }, win._frame)
+    round(panel, 8)
+    border(panel, 0.88)
+    local st = { h = 0.6, s = 0.5, v = 1, drag = nil }
+    win._picker = panel
+    win._pickerState = st
+    local header = mk("TextLabel", { Size = UDim2.new(1, -20, 0, 16), Position = UDim2.fromOffset(10, 8), BackgroundTransparency = 1, Text = "", Font = FONT_BOLD, TextSize = 10, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 66 }, panel)
+    win:_regText(header, "Color", true)
+    local preview = mk("Frame", { Size = UDim2.new(1, -20, 0, 22), Position = UDim2.fromOffset(10, 28), BackgroundColor3 = DEFAULT_ACCENT, BorderSizePixel = 0, ZIndex = 66 }, panel)
+    round(preview, 5)
+    mk("UIStroke", { Color = C.white, Transparency = 0.85, Thickness = 1 }, preview)
+    local hexBox = mk("TextBox", { Size = UDim2.fromOffset(84, 24), Position = UDim2.fromOffset(10, 56), BackgroundColor3 = C.input, Font = FONT, TextSize = 12, TextColor3 = C.text, Text = "#5c7cfa", ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 66 }, panel)
+    round(hexBox, 5)
+    local hexSt = mk("UIStroke", { Color = C.white, Transparency = 0.9, Thickness = 1 }, hexBox)
+    local doneBtn = mk("TextButton", { Size = UDim2.fromOffset(96, 24), Position = UDim2.new(1, -106, 0, 56), BackgroundColor3 = C.surface, Text = "", AutoButtonColor = false, ZIndex = 66 }, panel)
+    round(doneBtn, 5)
+    border(doneBtn, 0.92)
+    local doneLbl = mk("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", Font = FONT_BOLD, TextSize = 11, TextColor3 = C.text, ZIndex = 67 }, doneBtn)
+    win:_regText(doneLbl, "Done")
+    local sliders = {}
+    local function makeMini(y, key, labelText)
+        local row = mk("Frame", { Size = UDim2.new(1, -20, 0, 26), Position = UDim2.fromOffset(10, y), BackgroundTransparency = 1, ZIndex = 66 }, panel)
+        mk("TextLabel", { Size = UDim2.fromOffset(14, 26), BackgroundTransparency = 1, Text = labelText, Font = FONT_BOLD, TextSize = 10, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 67 }, row)
+        local valLbl = mk("TextLabel", { Size = UDim2.fromOffset(34, 26), Position = UDim2.new(1, -34, 0, 0), BackgroundTransparency = 1, Text = "0", Font = FONT, TextSize = 11, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 67 }, row)
+        local track = mk("Frame", { Size = UDim2.new(1, -60, 0, 4), Position = UDim2.fromOffset(18, 11), BackgroundColor3 = C.switchOff, BorderSizePixel = 0, ZIndex = 67 }, row)
+        round(track, 2)
+        local fill = mk("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = win._accent, BorderSizePixel = 0, ZIndex = 68 }, track)
+        round(fill, 2)
+        local knob = mk("Frame", { Size = UDim2.fromOffset(10, 10), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = C.text, BorderSizePixel = 0, ZIndex = 69 }, track)
+        round(knob, 5)
+        local hit = mk("TextButton", { Size = UDim2.new(1, -52, 1, 0), Position = UDim2.fromOffset(14, 0), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 70 }, row)
+        local function paint()
+            local pct = math.clamp(st[key], 0, 1)
+            fill.Size = UDim2.fromScale(pct, 1)
+            knob.Position = UDim2.new(pct, 0, 0.5, 0)
+            valLbl.Text = tostring(math.floor(pct * 100 + 0.5))
+        end
+        local function setFromX(x)
+            local abs = track.AbsolutePosition.X
+            local w = math.max(track.AbsoluteSize.X, 1)
+            st[key] = math.clamp((x - abs) / w, 0, 1)
+            paint()
+            st.changed()
+        end
+        hit.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                st.drag = setFromX
+                setFromX(i.Position.X)
+            end
+        end)
+        sliders[key] = { paint = paint }
+    end
+    makeMini(88, "h", "H")
+    makeMini(114, "s", "S")
+    makeMini(140, "v", "V")
+    for i, c in ipairs(PRESET_COLORS) do
+        local col = (i - 1) % 6
+        local rowI = math.floor((i - 1) / 6)
+        local sw = mk("TextButton", { Size = UDim2.fromOffset(26, 20), Position = UDim2.fromOffset(10 + col * 32, 172 + rowI * 26), BackgroundColor3 = c, Text = "", AutoButtonColor = false, ZIndex = 67 }, panel)
+        round(sw, 4)
+        mk("UIStroke", { Color = C.white, Transparency = 0.85, Thickness = 1 }, sw)
+        sw.MouseButton1Click:Connect(function()
+            local h, s, v = c:ToHSV()
+            st.h, st.s, st.v = h, s, v
+            st.sync()
+            st.changed()
+        end)
+    end
+    st.sync = function()
+        for _, sl in pairs(sliders) do
+            sl.paint()
+        end
+        local c = Color3.fromHSV(st.h, st.s, st.v)
+        preview.BackgroundColor3 = c
+        if not hexBox:IsFocused() then
+            hexBox.Text = toHex(c)
+        end
+    end
+    st.changed = function()
+        local c = Color3.fromHSV(st.h, st.s, st.v)
+        preview.BackgroundColor3 = c
+        if not hexBox:IsFocused() then
+            hexBox.Text = toHex(c)
+        end
+        if win._pickerOwner and win._pickerOwner._applyColor then
+            win._pickerOwner:_applyColor(c)
+        end
+    end
+    hexBox.Focused:Connect(function()
+        tween(hexSt, 0.12, { Color = win._accent, Transparency = 0.2 })
+    end)
+    hexBox.FocusLost:Connect(function()
+        tween(hexSt, 0.14, { Color = C.white, Transparency = 0.9 })
+        local c = parseHex(hexBox.Text)
+        if c then
+            local h, s, v = c:ToHSV()
+            st.h, st.s, st.v = h, s, v
+            st.sync()
+            st.changed()
+        else
+            hexBox.Text = toHex(Color3.fromHSV(st.h, st.s, st.v))
+        end
+    end)
+    doneBtn.MouseButton1Click:Connect(function()
+        panel.Visible = false
+        win._pickerOwner = nil
+    end)
+    table.insert(win._conns, UserInputService.InputChanged:Connect(function(i)
+        if st.drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            st.drag(i.Position.X)
+        end
+    end))
+    table.insert(win._conns, UserInputService.InputEnded:Connect(function(i)
+        if st.drag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+            st.drag = nil
+        end
+    end))
+    return panel
+end
+
+local function buildColorPicker(tab, opts)
+    if type(opts) ~= "table" then
+        opts = { Text = tostring(opts or "Color") }
+    end
+    local win = tab._window
+    local row = createRow(win, tab._page, 36, opts.Text or "Color")
+    local rowLbl = rowLabel(row, "", 80)
+    win:_regText(rowLbl, opts.Text or "Color")
+    local swatch = mk("Frame", { Size = UDim2.fromOffset(44, 20), Position = UDim2.new(1, -54, 0.5, -10), BackgroundColor3 = DEFAULT_ACCENT, BorderSizePixel = 0, ZIndex = 2 }, row)
+    round(swatch, 5)
+    mk("UIStroke", { Color = C.white, Transparency = 0.85, Thickness = 1 }, swatch)
+    local color = DEFAULT_ACCENT
+    local api = {}
+    local function apply(c, fire)
+        color = c
+        swatch.BackgroundColor3 = c
+        if opts.Flag then
+            writeFlag(win, opts.Flag, toHex(c))
+        end
+        if fire ~= false and opts.Callback then
+            task.spawn(function()
+                pcall(opts.Callback, c)
+            end)
+        end
+    end
+    function api._applyColor(c)
+        apply(c, true)
+    end
+    function api.Set(v, silent)
+        local c
+        if typeof(v) == "Color3" then
+            c = v
+        else
+            c = parseHex(tostring(v))
+        end
+        if c then
+            apply(c, not silent)
+        end
+    end
+    function api.Get()
+        return color
+    end
+    function api.GetHex()
+        return toHex(color)
+    end
+    row.MouseButton1Click:Connect(function()
+        if win._picker and win._picker.Visible and win._pickerOwner == api then
+            win._picker.Visible = false
+            win._pickerOwner = nil
+            return
+        end
+        closePopup(win)
+        local panel = ensurePickerPanel(win)
+        win._pickerOwner = api
+        local st = win._pickerState
+        local h, s, v = color:ToHSV()
+        st.h, st.s, st.v = h, s, v
+        st.sync()
+        local frame = win._frame
+        local sc = math.max(win._scale.Scale, 0.1)
+        local abs = row.AbsolutePosition - frame.AbsolutePosition
+        local px = abs.X / sc + row.AbsoluteSize.X / sc - 214
+        local py = abs.Y / sc + row.AbsoluteSize.Y / sc + 4
+        px = math.clamp(px, 8, math.max(win._W - 214 - 8, 8))
+        if py + 252 > win._H - 8 then
+            py = math.max(8, abs.Y / sc - 252 - 4)
+        end
+        panel.Position = UDim2.fromOffset(px, py)
+        panel.Visible = true
+    end)
+    local saved = opts.Flag and win._flags[opts.Flag] or nil
+    local defC = DEFAULT_ACCENT
+    if typeof(opts.Default) == "Color3" then
+        defC = opts.Default
+    elseif opts.Default ~= nil then
+        defC = parseHex(tostring(opts.Default)) or DEFAULT_ACCENT
+    end
+    local init = defC
+    if saved ~= nil then
+        if typeof(saved) == "Color3" then
+            init = saved
+        else
+            init = parseHex(tostring(saved)) or defC
+        end
+    end
+    apply(init, false)
+    if opts.Flag then
+        win._components[opts.Flag] = { api = api, default = toHex(defC), kind = "colorpicker" }
+    end
+    if saved ~= nil and opts.Callback then
+        task.defer(function()
+            pcall(opts.Callback, color)
+        end)
+    end
+    allowColon(api)
     return api
 end
 
@@ -1084,9 +1757,17 @@ local TAB_METHODS = {
     AddSlider = buildSlider,
     AddDropdown = buildDropdown,
     AddTextBox = buildTextBox,
+    AddInput = buildTextBox,
     AddKeybind = buildKeybind,
     AddLabel = buildLabel,
+    AddText = buildLabel,
     AddSection = buildSection,
+    AddDivider = buildDivider,
+    AddTag = buildTag,
+    AddStat = buildStat,
+    AddProgress = buildProgress,
+    AddSearch = buildSearch,
+    AddColorPicker = buildColorPicker,
 }
 
 -- =========================================================================
@@ -1106,7 +1787,7 @@ local function showLoadingScreen(title, duration, accentColor, onDone)
     local root = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(13, 14, 18), BorderSizePixel = 0 }, g)
     local box = mk("Frame", { Size = UDim2.fromOffset(260, 120), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1 }, root)
     local titleLbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 26), Position = UDim2.fromOffset(0, 4), BackgroundTransparency = 1, Text = tostring(title), Font = FONT_BOLD, TextSize = 19, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd }, box)
-    local subLbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(0, 32), BackgroundTransparency = 1, Text = "loading interface", Font = FONT, TextSize = 11, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Center }, box)
+    local subLbl = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(0, 32), BackgroundTransparency = 1, Text = translate(UILibrary._defaultLocale, "loading interface"), Font = FONT, TextSize = 11, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Center }, box)
     local waveBars = {}
     local barW, gap, count = 3, 3, 7
     local totalW = count * barW + (count - 1) * gap
@@ -1179,8 +1860,12 @@ local function buildSettings(win)
     end
     win._settingsBuilt = true
     local tab = win:CreateTab("Settings")
+    tab:AddSearch({ Placeholder = "Search..." })
     tab:AddSection({ Text = "Appearance" })
     tab:AddDropdown({ Text = "Theme", Options = UILibrary.Themes, Default = "Dark", Flag = "__theme", Callback = function()
+        win:_applyBuiltins()
+    end })
+    tab:AddColorPicker({ Text = "Accent Color", Default = DEFAULT_ACCENT, Flag = "__accent_hex", Callback = function()
         win:_applyBuiltins()
     end })
     tab:AddToggle({ Text = "Rainbow Accent", Default = false, Flag = "__rainbow", Callback = function()
@@ -1193,8 +1878,32 @@ local function buildSettings(win)
         win:_applyBuiltins()
     end })
     tab:AddSection({ Text = "Interface" })
+    tab:AddDropdown({ Text = "Language", Options = localeNames(), Default = UILibrary.Locales[win._locale] or "English", Flag = "__locale_name", Callback = function(v)
+        for code, nm in pairs(UILibrary.Locales) do
+            if nm == v then
+                win:_setLocale(code)
+                break
+            end
+        end
+        win:_applyBuiltins()
+        win:_scheduleSave()
+    end })
+    tab:AddToggle({ Text = "Auto Scale (fit screen)", Default = true, Flag = "__autoscale", Callback = function()
+        win:_applyBuiltins()
+    end })
+    tab:AddSlider({ Text = "UI Scale", Min = 0.4, Max = 1.3, Default = 1, Step = 0.05, Flag = "__scale", Callback = function()
+        local rec = win._components["__autoscale"]
+        if rec and rec.api then
+            rec.api.Set(false, true)
+        end
+        win._flags["__autoscale"] = false
+        win:_applyBuiltins()
+    end })
     tab:AddKeybind({ Text = "Toggle UI Keybind", Default = "LeftControl", Flag = "__toggle_key", Callback = function()
         win:_applyBuiltins()
+    end })
+    tab:AddButton({ Text = "Reset Window Size", Callback = function()
+        win:ResetWindowSize()
     end })
     tab:AddSection({ Text = "Head Nametag" })
     tab:AddToggle({ Text = "Enable Nametag", Default = false, Flag = "__nametag_on", Callback = function()
@@ -1213,6 +1922,9 @@ local function buildSettings(win)
         win:_applyBuiltins()
     end })
     tab:AddSection({ Text = "Configuration" })
+    tab:AddToggle({ Text = "Auto Save", Default = true, Flag = "__autosave", Callback = function()
+        win:_applyBuiltins()
+    end })
     tab:AddButton({ Text = "Save Config", Callback = function()
         win:SaveConfig()
         win:Notify({ Title = "Config", Text = "Settings saved", Type = "Success" })
@@ -1240,8 +1952,9 @@ local function createWindow(title, opts)
         end)
     end
     local size = type(opts.Size) == "table" and opts.Size or {}
-    local W = math.clamp(tonumber(size.X) or tonumber(size.Width) or 600, 380, 1200)
-    local H = math.clamp(tonumber(size.Y) or tonumber(size.Height) or 400, 260, 800)
+    local W = math.clamp(tonumber(size.X) or tonumber(size.Width) or 600, 380, 1400)
+    local H = math.clamp(tonumber(size.Y) or tonumber(size.Height) or 400, 260, 900)
+    local defaultW, defaultH = W, H
     local configName = opts.ConfigName
     if configName == nil then
         configName = title
@@ -1254,14 +1967,31 @@ local function createWindow(title, opts)
         return nil
     end
 
+    local flags = (configName and readConfigFile(configName)) or {}
+    local savedSize = type(flags["__size"]) == "table" and flags["__size"] or nil
+    if savedSize then
+        W = math.clamp(tonumber(savedSize.X) or W, 380, 1400)
+        H = math.clamp(tonumber(savedSize.Y) or H, 260, 900)
+    end
+
+    local resize, applyLayout
+
     local win = {
         Title = title,
         _token = TOKEN,
         _pg = pg,
         _W = W,
         _H = H,
+        _defaultSize = { X = defaultW, Y = defaultH },
         _configName = configName,
-        _flags = (configName and readConfigFile(configName)) or {},
+        _flags = flags,
+        _locale = localeCode(flags["__locale"]) or localeCode(opts.Locale) or UILibrary._defaultLocale or DEFAULT_LOCALE,
+        _texts = {},
+        _modals = {},
+        _moved = false,
+        _picker = nil,
+        _pickerOwner = nil,
+        _pickerState = nil,
         _components = {},
         _tabs = {},
         _tabsByName = {},
@@ -1296,6 +2026,39 @@ local function createWindow(title, opts)
     win._shadow = shadow
     win._scale = uiScale
 
+    -- localization helpers
+    function win:_t(text)
+        return translate(self._locale, tostring(text))
+    end
+    function win:_regText(lbl, key, upper)
+        if not lbl or key == nil then
+            return lbl
+        end
+        local rec = { lbl = lbl, key = tostring(key), upper = upper }
+        table.insert(self._texts, rec)
+        local t = self:_t(rec.key)
+        lbl.Text = upper and string.upper(t) or t
+        return rec
+    end
+    function win:_setLocale(code)
+        local c = localeCode(code)
+        if not c then
+            return
+        end
+        self._locale = c
+        self._flags["__locale"] = c
+        self._flags["__locale_name"] = UILibrary.Locales[c]
+        for _, rec in ipairs(self._texts) do
+            if rec.lbl and rec.lbl.Parent then
+                local t = self:_t(rec.key)
+                rec.lbl.Text = rec.upper and string.upper(t) or t
+            end
+        end
+        if self._applyStreamProof then
+            self:_applyStreamProof()
+        end
+    end
+
     -- methods: accent bindings
     function win:_bindAccent(fn, isPopup)
         local list = isPopup and self._popupBindings or self._accentBindings
@@ -1317,6 +2080,9 @@ local function createWindow(title, opts)
         end
         local name = self._flags["__theme"] or "Dark"
         local c = THEME_COLORS[name]
+        if name == "Custom" then
+            c = parseHex(self._flags["__accent_hex"]) or DEFAULT_ACCENT
+        end
         if c then
             self:_applyAccent(c)
         end
@@ -1326,6 +2092,9 @@ local function createWindow(title, opts)
     end
     function win:_scheduleSave()
         if self._destroyed or not self._configName then
+            return
+        end
+        if self._flags["__autosave"] == false then
             return
         end
         if self._savePending then
@@ -1354,8 +2123,73 @@ local function createWindow(title, opts)
                 self._flags[flag] = rec.default
             end
         end
+        self._flags["__size"] = nil
+        self._flags["__scale"] = nil
+        self._flags["__autoscale"] = true
+        if self._defaultSize and applyLayout then
+            applyLayout(self._defaultSize.X, self._defaultSize.Y)
+            resize()
+        end
         self:_applyBuiltins()
         self:SaveConfig()
+    end
+    function win:LoadConfig()
+        if not self._configName then
+            return false
+        end
+        local data = readConfigFile(self._configName)
+        if type(data) ~= "table" then
+            return false
+        end
+        for k, v in pairs(data) do
+            self._flags[k] = v
+        end
+        for flag, rec in pairs(self._components) do
+            if self._flags[flag] ~= nil then
+                pcall(function()
+                    rec.api.Set(self._flags[flag], true)
+                end)
+            end
+        end
+        local sz = self._flags["__size"]
+        if type(sz) == "table" and sz.X and sz.Y and applyLayout then
+            applyLayout(math.clamp(tonumber(sz.X) or self._W, 380, 1400), math.clamp(tonumber(sz.Y) or self._H, 260, 900))
+            resize()
+        end
+        self:_applyBuiltins()
+        return true
+    end
+    function win:ExportConfig()
+        local ok, res = pcall(function()
+            return HttpService:JSONEncode(self._flags)
+        end)
+        return ok and res or ""
+    end
+    function win:ImportConfig(str)
+        local ok, data = pcall(function()
+            return HttpService:JSONDecode(tostring(str or ""))
+        end)
+        if not ok or type(data) ~= "table" then
+            return false
+        end
+        for k, v in pairs(data) do
+            self._flags[k] = v
+        end
+        for flag, rec in pairs(self._components) do
+            if self._flags[flag] ~= nil then
+                pcall(function()
+                    rec.api.Set(self._flags[flag], true)
+                end)
+            end
+        end
+        local sz = self._flags["__size"]
+        if type(sz) == "table" and sz.X and sz.Y and applyLayout then
+            applyLayout(math.clamp(tonumber(sz.X) or self._W, 380, 1400), math.clamp(tonumber(sz.Y) or self._H, 260, 900))
+            resize()
+        end
+        self:_applyBuiltins()
+        self:SaveConfig()
+        return true
     end
     function win:GetFlag(name, default)
         local v = self._flags[name]
@@ -1373,20 +2207,66 @@ local function createWindow(title, opts)
         end
         self:_applyBuiltins()
     end
+    function win:SetTheme(name)
+        if not table.find(UILibrary.Themes, name) then
+            return
+        end
+        self._flags["__theme"] = name
+        self:_applyBuiltins()
+        self:_scheduleSave()
+    end
+    function win:SetLocale(code)
+        local c = localeCode(code)
+        if not c then
+            return
+        end
+        self:_setLocale(c)
+        self:_applyBuiltins()
+        self:_scheduleSave()
+    end
     function win:Notify(a, b, c)
         notify(self, a, b, c)
     end
+    function win:ClearNotifications()
+        for _, t in ipairs(self._toasts) do
+            if t and t.Parent then
+                pcall(function()
+                    t:Destroy()
+                end)
+            end
+        end
+        self._toasts = {}
+    end
 
     -- responsive scaling
-    local function resize()
+    resize = function()
         local cam = workspace.CurrentCamera
         if not cam then
             return
         end
         local vp = cam.ViewportSize
-        local s = math.clamp(math.min((vp.X - 16) / W, (vp.Y - 16) / H, 1), 0.42, 1)
+        local bw, bh = win._W, win._H
+        local pad = 16
+        local s = math.clamp(math.min((vp.X - pad) / bw, (vp.Y - pad) / bh, 1), 0.35, 1)
+        if win._flags["__autoscale"] == false then
+            s = math.clamp(tonumber(win._flags["__scale"]) or 1, 0.35, 1.5)
+        elseif opts.Responsive == false then
+            s = math.clamp(tonumber(opts.Scale) or 1, 0.35, 1.5)
+        end
         win._scaleBase = s
         uiScale.Scale = s
+        if win._moved then
+            local halfW = bw * s * 0.5
+            local halfH = bh * s * 0.5
+            local cur = frame.Position
+            local cx = vp.X * cur.X.Scale + cur.X.Offset
+            local cy = vp.Y * cur.Y.Scale + cur.Y.Offset
+            local ncx = math.clamp(cx, math.min(halfW, vp.X * 0.5), math.max(vp.X - halfW, vp.X * 0.5))
+            local ncy = math.clamp(cy, math.min(halfH, vp.Y * 0.5), math.max(vp.Y - halfH, vp.Y * 0.5))
+            if ncx ~= cx or ncy ~= cy then
+                frame.Position = UDim2.fromOffset(ncx, ncy)
+            end
+        end
     end
     resize()
     local cam0 = workspace.CurrentCamera
@@ -1434,12 +2314,8 @@ local function createWindow(title, opts)
     end
 
     -- sidebar
-    local SIDE_W = W < 480 and 118 or 140
-    local MAIN_X = SIDE_W + 12
-    local MAIN_W = W - MAIN_X - 12
-    win._mainW = MAIN_W
-    local sidebar = mk("Frame", { Name = "Sidebar", Size = UDim2.new(0, SIDE_W, 1, 0), BackgroundTransparency = 1, ZIndex = 1 }, frame)
-    mk("Frame", { Size = UDim2.new(0, 1, 1, 0), Position = UDim2.new(0, SIDE_W - 1, 0, 0), BackgroundColor3 = C.white, BackgroundTransparency = 0.92, BorderSizePixel = 0, ZIndex = 2 }, sidebar)
+    local sidebar = mk("Frame", { Name = "Sidebar", Size = UDim2.new(0, 140, 1, 0), BackgroundTransparency = 1, ZIndex = 1 }, frame)
+    local sideDivider = mk("Frame", { Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = C.white, BackgroundTransparency = 0.92, BorderSizePixel = 0, ZIndex = 2 }, sidebar)
     local brand = mk("Frame", { Size = UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1, ZIndex = 2 }, sidebar)
     mk("TextLabel", { Size = UDim2.new(1, -24, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1, Text = title, Font = FONT_BOLD, TextSize = 13, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 4 }, brand)
     mk("Frame", { Size = UDim2.new(1, -24, 0, 1), Position = UDim2.fromOffset(12, 44), BackgroundColor3 = C.white, BackgroundTransparency = 0.93, BorderSizePixel = 0, ZIndex = 4 }, sidebar)
@@ -1448,7 +2324,7 @@ local function createWindow(title, opts)
     mk("TextLabel", { Size = UDim2.new(1, -24, 0, 14), Position = UDim2.new(0, 12, 1, -22), BackgroundTransparency = 1, Text = "UILibrary " .. UILibrary.Version, Font = FONT, TextSize = 10, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, sidebar)
 
     -- header
-    local titleBar = mk("Frame", { Name = "TitleBar", Position = UDim2.fromOffset(MAIN_X, 8), Size = UDim2.new(0, MAIN_W - 36, 0, 38), BackgroundTransparency = 1, ZIndex = 4 }, frame)
+    local titleBar = mk("Frame", { Name = "TitleBar", Position = UDim2.fromOffset(152, 8), Size = UDim2.new(0, 400, 0, 38), BackgroundTransparency = 1, ZIndex = 4 }, frame)
     local pageTitle = mk("TextLabel", { Size = UDim2.new(1, 0, 1, 0), Position = UDim2.fromOffset(2, 0), BackgroundTransparency = 1, Text = "", Font = FONT_BOLD, TextSize = 15, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5 }, titleBar)
     local closeBtn = mk("TextButton", { Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, -30, 0, 14), BackgroundColor3 = C.surface, BackgroundTransparency = 1, Text = "×", Font = FONT_BOLD, TextSize = 17, TextColor3 = C.sub, AutoButtonColor = false, ZIndex = 6 }, frame)
     round(closeBtn, 6)
@@ -1464,7 +2340,7 @@ local function createWindow(title, opts)
 
     -- content + popup
     local TOP_Y = 48
-    local content = mk("Frame", { Name = "Content", Position = UDim2.fromOffset(MAIN_X, TOP_Y), Size = UDim2.new(0, MAIN_W, 1, -(TOP_Y + 12)), BackgroundColor3 = C.content, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 1 }, frame)
+    local content = mk("Frame", { Name = "Content", Position = UDim2.fromOffset(152, TOP_Y), Size = UDim2.new(0, 400, 1, -(TOP_Y + 12)), BackgroundColor3 = C.content, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 1 }, frame)
     round(content, 8)
     border(content, 0.93)
     local popup = mk("ScrollingFrame", { Name = "Popup", Visible = false, BackgroundColor3 = C.popup, ZIndex = 60, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = Color3.fromRGB(70, 76, 92), AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Size = UDim2.fromOffset(160, 120), ClipsDescendants = true }, frame)
@@ -1474,18 +2350,94 @@ local function createWindow(title, opts)
     border(popup, 0.88)
     win._popup = popup
 
-    -- dragging
+    -- responsive layout (keeps sidebar / header / content in sync when the window is resized)
+    function applyLayout(nw, nh)
+        win._W, win._H = nw, nh
+        frame.Size = UDim2.fromOffset(nw, nh)
+        shadow.Size = UDim2.fromOffset(nw, nh)
+        local sideW = nw < 480 and 118 or 140
+        sidebar.Size = UDim2.new(0, sideW, 1, 0)
+        sideDivider.Position = UDim2.new(0, sideW - 1, 0, 0)
+        local mainX = sideW + 12
+        local mainW = math.max(nw - mainX - 12, 120)
+        win._sideW = sideW
+        win._mainX = mainX
+        win._mainW = mainW
+        titleBar.Position = UDim2.fromOffset(mainX, 8)
+        titleBar.Size = UDim2.new(0, math.max(mainW - 36, 80), 0, 38)
+        content.Position = UDim2.fromOffset(mainX, TOP_Y)
+        content.Size = UDim2.new(0, mainW, 1, -(TOP_Y + 12))
+        if win._popup then
+            win._popup.Visible = false
+        end
+        if win._picker then
+            win._picker.Visible = false
+            win._pickerOwner = nil
+        end
+    end
+    function win:SetSize(w, h, silent)
+        local nw = math.clamp(tonumber(w) or self._W, 380, 1400)
+        local nh = math.clamp(tonumber(h) or self._H, 260, 900)
+        applyLayout(nw, nh)
+        resize()
+        if not silent then
+            self._flags["__size"] = { X = nw, Y = nh }
+            self:_scheduleSave()
+        end
+    end
+    function win:GetSize()
+        return { X = self._W, Y = self._H }
+    end
+    function win:SetScale(s, silent)
+        if s == nil or s == "auto" then
+            self._flags["__autoscale"] = true
+            self._flags["__scale"] = nil
+        else
+            self._flags["__autoscale"] = false
+            self._flags["__scale"] = math.clamp(tonumber(s) or 1, 0.35, 1.5)
+        end
+        resize()
+        if not silent then
+            self:_scheduleSave()
+        end
+    end
+    function win:ResetWindowSize()
+        self._flags["__size"] = nil
+        self._flags["__scale"] = nil
+        self._flags["__autoscale"] = true
+        if self._defaultSize then
+            applyLayout(self._defaultSize.X, self._defaultSize.Y)
+            resize()
+            self._moved = false
+            frame.Position = UDim2.fromScale(0.5, 0.5)
+        end
+        self:_scheduleSave()
+    end
+    applyLayout(W, H)
+    resize()
+
+    -- dragging (title bar / brand)
     local function makeDraggable(handle)
-        local dragging, startPos, startMouse = false, nil, nil
+        local dragging, startMouse, startCX, startCY = false, nil, 0, 0
         table.insert(win._conns, handle.InputBegan:Connect(function(i)
             if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-                dragging, startPos, startMouse = true, frame.Position, i.Position
+                dragging = true
+                startMouse = i.Position
+                startCX = frame.AbsolutePosition.X + frame.AbsoluteSize.X * 0.5
+                startCY = frame.AbsolutePosition.Y + frame.AbsoluteSize.Y * 0.5
             end
         end))
         table.insert(win._conns, UserInputService.InputChanged:Connect(function(i)
             if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-                local d = (i.Position - startMouse) / math.max(uiScale.Scale, 0.1)
-                frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+                local d = i.Position - startMouse
+                local cam = workspace.CurrentCamera
+                local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
+                local halfW = frame.AbsoluteSize.X * 0.5
+                local halfH = frame.AbsoluteSize.Y * 0.5
+                local cx = math.clamp(startCX + d.X, math.min(halfW * 0.5, vp.X * 0.5), math.max(vp.X - halfW * 0.5, vp.X * 0.5))
+                local cy = math.clamp(startCY + d.Y, math.min(halfH * 0.5, vp.Y * 0.5), math.max(vp.Y - halfH * 0.5, vp.Y * 0.5))
+                frame.Position = UDim2.fromOffset(cx, cy)
+                win._moved = true
             end
         end))
         table.insert(win._conns, UserInputService.InputEnded:Connect(function(i)
@@ -1496,6 +2448,157 @@ local function createWindow(title, opts)
     end
     makeDraggable(brand)
     makeDraggable(titleBar)
+
+    -- bottom-right corner grip: drag to resize the whole UI (size is saved to the config)
+    local grip = mk("TextButton", { Name = "ResizeGrip", Size = UDim2.fromOffset(18, 18), Position = UDim2.new(1, -20, 1, -20), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 9 }, frame)
+    for i = 1, 3 do
+        local line = mk("Frame", { Size = UDim2.fromOffset(2, 4 + i * 2), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(5 + i * 3.4, 5 + i * 3.4), BackgroundColor3 = C.muted, BackgroundTransparency = 0.25, BorderSizePixel = 0, Rotation = -45, ZIndex = 10 }, grip)
+        round(line, 1)
+    end
+    grip.MouseEnter:Connect(function()
+        for _, c in ipairs(grip:GetChildren()) do
+            if c:IsA("Frame") then
+                tween(c, 0.12, { BackgroundTransparency = 0 })
+            end
+        end
+    end)
+    grip.MouseLeave:Connect(function()
+        for _, c in ipairs(grip:GetChildren()) do
+            if c:IsA("Frame") then
+                tween(c, 0.14, { BackgroundTransparency = 0.25 })
+            end
+        end
+    end)
+    local resizing, rsW, rsH, rsMouse, rsTopLeft = false, 0, 0, nil, nil
+    grip.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            resizing = true
+            rsW, rsH = win._W, win._H
+            rsMouse = i.Position
+            rsTopLeft = frame.AbsolutePosition
+        end
+    end)
+    table.insert(win._conns, UserInputService.InputChanged:Connect(function(i)
+        if resizing and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            local sc = math.max(uiScale.Scale, 0.1)
+            local d = (i.Position - rsMouse) / sc
+            local nw = math.clamp(rsW + d.X, 380, 1400)
+            local nh = math.clamp(rsH + d.Y, 260, 900)
+            win:SetSize(nw, nh, true)
+            frame.Position = UDim2.fromOffset(rsTopLeft.X + nw * sc * 0.5, rsTopLeft.Y + nh * sc * 0.5)
+            win._moved = true
+        end
+    end))
+    table.insert(win._conns, UserInputService.InputEnded:Connect(function(i)
+        if resizing and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+            resizing = false
+            win._flags["__size"] = { X = win._W, Y = win._H }
+            win:_scheduleSave()
+        end
+    end))
+
+    -- modal popups (dialogs)
+    function win:Popup(a, b, c)
+        if self._destroyed then
+            return nil
+        end
+        local o
+        if type(a) == "table" then
+            o = a
+        else
+            o = { Title = a, Text = b, ConfirmText = c }
+        end
+        local overlay = mk("TextButton", { Name = "UILibrary_Popup", Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.black, BackgroundTransparency = 0.45, Text = "", AutoButtonColor = false, ZIndex = 100 }, self._gui)
+        overlay:SetAttribute("UILibraryOwned", true)
+        overlay:SetAttribute("UILibraryOwner", TOKEN)
+        local card = mk("Frame", { Size = UDim2.fromOffset(300, 0), AutomaticSize = Enum.AutomaticSize.Y, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = C.bg, BorderSizePixel = 0, Active = true, ZIndex = 101 }, overlay)
+        round(card, 10)
+        border(card, 0.88)
+        mk("UIPadding", { PaddingTop = UDim.new(0, 14), PaddingBottom = UDim.new(0, 14), PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14) }, card)
+        mk("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+        mk("TextLabel", { Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, Text = self:_t(tostring(o.Title or "Confirm")), Font = FONT_BOLD, TextSize = 14, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, LayoutOrder = 1, ZIndex = 102 }, card)
+        if o.Text then
+            mk("TextLabel", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Text = self:_t(tostring(o.Text)), Font = FONT, TextSize = 12, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, LayoutOrder = 2, ZIndex = 102 }, card)
+        end
+        local btnRow = mk("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundTransparency = 1, LayoutOrder = 3, ZIndex = 102 }, card)
+        local buttons = type(o.Buttons) == "table" and o.Buttons or {
+            { Text = o.CancelText or "Cancel", Callback = o.OnCancel },
+            { Text = o.ConfirmText or "Confirm", Style = "Primary", Callback = o.OnConfirm },
+        }
+        local handle = {}
+        local function close()
+            if overlay.Parent then
+                overlay:Destroy()
+            end
+            if self._modals then
+                for i, m in ipairs(self._modals) do
+                    if m == handle then
+                        table.remove(self._modals, i)
+                        break
+                    end
+                end
+            end
+        end
+        handle.Close = close
+        local n = #buttons
+        local gap = 8
+        local bw = (300 - 28 - gap * (n - 1)) / math.max(n, 1)
+        for i, def in ipairs(buttons) do
+            if type(def) ~= "table" then
+                def = { Text = tostring(def) }
+            end
+            local style = def.Style
+            local bg = C.surface
+            local fg = C.text
+            local colored = style == "Primary" or style == "Danger"
+            if style == "Primary" then
+                bg = self._accent
+                fg = C.white
+            elseif style == "Danger" then
+                bg = C.err
+                fg = Color3.fromRGB(30, 16, 18)
+            end
+            local b = mk("TextButton", { Size = UDim2.fromOffset(bw, 32), Position = UDim2.fromOffset((i - 1) * (bw + gap), 0), BackgroundColor3 = bg, BackgroundTransparency = colored and 0.12 or 0, Text = "", AutoButtonColor = false, ZIndex = 103 }, btnRow)
+            round(b, 6)
+            if not colored then
+                border(b, 0.9)
+            end
+            mk("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = self:_t(tostring(def.Text or "OK")), Font = FONT_BOLD, TextSize = 12, TextColor3 = fg, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 104 }, b)
+            b.MouseEnter:Connect(function()
+                tween(b, 0.12, { BackgroundTransparency = 0, BackgroundColor3 = colored and bg or C.surfaceHover })
+            end)
+            b.MouseLeave:Connect(function()
+                tween(b, 0.14, { BackgroundTransparency = colored and 0.12 or 0, BackgroundColor3 = bg })
+            end)
+            b.MouseButton1Click:Connect(function()
+                close()
+                if def.Callback then
+                    task.spawn(function()
+                        pcall(def.Callback)
+                    end)
+                end
+            end)
+        end
+        if o.Dismissible ~= false then
+            overlay.MouseButton1Click:Connect(function()
+                close()
+                if o.OnCancel then
+                    task.spawn(function()
+                        pcall(o.OnCancel)
+                    end)
+                end
+            end)
+        end
+        self._modals = self._modals or {}
+        table.insert(self._modals, handle)
+        return handle
+    end
+    function win:Confirm(a, b, c)
+        if type(a) == "table" then
+            return self:Popup(a)
+        end
+        return self:Popup({ Title = a or "Confirm", Text = b, OnConfirm = c })
+    end
 
     -- tab selection
     function win:SelectTab(name)
@@ -1508,8 +2611,15 @@ local function createWindow(title, opts)
             tween(t._btn, 0.12, { BackgroundTransparency = on and 0 or 1 })
             t._bar.Visible = on
             tween(t._lbl, 0.12, { TextColor3 = on and C.text or C.sub })
+            if t._iconLbl then
+                if t._iconLbl:IsA("TextLabel") then
+                    tween(t._iconLbl, 0.12, { TextColor3 = on and C.text or C.muted })
+                else
+                    tween(t._iconLbl, 0.12, { ImageColor3 = on and C.text or C.muted })
+                end
+            end
         end
-        pageTitle.Text = tostring(name)
+        pageTitle.Text = self:_t(tostring(name))
         self._activeTab = name
     end
 
@@ -1527,7 +2637,18 @@ local function createWindow(title, opts)
         round(btn, 6)
         local bar = mk("Frame", { Size = UDim2.fromOffset(2, 14), Position = UDim2.new(0, 0, 0.5, -7), BackgroundColor3 = self._accent, BorderSizePixel = 0, Visible = false, ZIndex = 3 }, btn)
         round(bar, 1)
-        local lbl = mk("TextLabel", { Size = UDim2.new(1, -20, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1, Text = name, Font = FONT, TextSize = 13, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, btn)
+        local iconKind, iconGlyph = resolveIcon(icon)
+        local iconLbl
+        local textX = 12
+        if iconKind == "glyph" then
+            iconLbl = mk("TextLabel", { Size = UDim2.fromOffset(16, 32), Position = UDim2.fromOffset(9, 0), BackgroundTransparency = 1, Text = iconGlyph, Font = FONT, TextSize = 13, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 3 }, btn)
+            textX = 27
+        elseif iconKind == "asset" then
+            iconLbl = mk("ImageLabel", { Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(11, 9), BackgroundTransparency = 1, Image = iconGlyph, ImageColor3 = C.muted, ZIndex = 3 }, btn)
+            textX = 30
+        end
+        local lbl = mk("TextLabel", { Size = UDim2.new(1, -(textX + 6), 1, 0), Position = UDim2.fromOffset(textX, 0), BackgroundTransparency = 1, Text = "", Font = FONT, TextSize = 13, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3 }, btn)
+        self:_regText(lbl, name)
         self:_bindAccent(function(c)
             bar.BackgroundColor3 = c
         end)
@@ -1549,7 +2670,7 @@ local function createWindow(title, opts)
         btn.MouseButton1Click:Connect(function()
             self:SelectTab(name)
         end)
-        local tab = { Name = name, Icon = icon, _window = self, _page = page, _btn = btn, _bar = bar, _lbl = lbl }
+        local tab = { Name = name, Icon = icon, _window = self, _page = page, _btn = btn, _bar = bar, _lbl = lbl, _iconLbl = iconLbl }
         for k, fn in pairs(TAB_METHODS) do
             tab[k] = fn
         end
@@ -1666,10 +2787,17 @@ local function createWindow(title, opts)
         self._rainbow = self._flags["__rainbow"] == true
         self._streamProof = self._flags["__streamproof"] == true
         self._toggleKey = tostring(self._flags["__toggle_key"] or "LeftControl")
+        local loc = localeCode(self._flags["__locale"])
+        if loc and loc ~= self._locale then
+            self:_setLocale(loc)
+        end
         self:_refreshAccent()
         self:_applyStreamProof()
         self:_setPerfVisible(self._flags["__perf"] ~= false)
         self:_applyNametag()
+        if resize then
+            resize()
+        end
     end
     function win:BuildSettings()
         return buildSettings(self)
@@ -1721,6 +2849,11 @@ local function createWindow(title, opts)
         self._popupBindings = {}
         self._components = {}
         self._sensitive = {}
+        self._texts = {}
+        self._modals = {}
+        self._picker = nil
+        self._pickerOwner = nil
+        self._pickerState = nil
         if WINDOWS[self.Title] == self then
             WINDOWS[self.Title] = nil
         end
@@ -1748,6 +2881,10 @@ local function createWindow(title, opts)
             elseif kc ~= Enum.KeyCode.Unknown then
                 win._capturing._capture(kc.Name, false)
             end
+            return
+        end
+        if input.KeyCode == Enum.KeyCode.Escape and win._modals and #win._modals > 0 then
+            win._modals[#win._modals].Close()
             return
         end
         if not gp and input.KeyCode ~= Enum.KeyCode.Unknown and input.KeyCode.Name == win._toggleKey then
@@ -1871,6 +3008,45 @@ function UILibrary:SaveConfig()
             w:SaveConfig()
         end
     end
+end
+
+function UILibrary:SetLocale(code)
+    local c = localeCode(code)
+    if not c then
+        return
+    end
+    UILibrary._defaultLocale = c
+    for _, w in pairs(WINDOWS) do
+        if w and not w._destroyed then
+            w:SetLocale(c)
+        end
+    end
+end
+
+function UILibrary:SetTheme(name)
+    for _, w in pairs(WINDOWS) do
+        if w and not w._destroyed then
+            w:SetTheme(name)
+        end
+    end
+end
+
+function UILibrary:Popup(a, b, c)
+    for _, w in pairs(WINDOWS) do
+        if w and not w._destroyed then
+            return w:Popup(a, b, c)
+        end
+    end
+    return nil
+end
+
+function UILibrary:Confirm(a, b, c)
+    for _, w in pairs(WINDOWS) do
+        if w and not w._destroyed then
+            return w:Confirm(a, b, c)
+        end
+    end
+    return nil
 end
 
 function UILibrary:DestroyAll()
