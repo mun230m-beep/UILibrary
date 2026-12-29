@@ -1,5 +1,5 @@
 --[[
-    UILibrary v2.1.1 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
+    UILibrary v2.1.3 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
     Design: flat dark neutral surfaces, hairline borders, one accent colour used only for
     state (switch ON, active tab, selected item, slider fill). No emoji, no heavy gradients.
 
@@ -38,7 +38,7 @@ local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
 
 local UILibrary = {}
-UILibrary.Version = "2.1.2"
+UILibrary.Version = "2.1.3"
 UILibrary.Themes = { "Dark", "Midnight", "Rose", "Emerald", "Amber", "Mono", "Custom", "Rainbow" }
 
 -- =========================================================================
@@ -67,15 +67,150 @@ local FONT = Enum.Font.GothamMedium
 local FONT_BOLD = Enum.Font.GothamBold
 
 local DEFAULT_ACCENT = Color3.fromRGB(92, 124, 250)
-local THEME_COLORS = {
-    Dark = Color3.fromRGB(92, 124, 250),
-    Midnight = Color3.fromRGB(124, 108, 255),
-    Rose = Color3.fromRGB(240, 120, 158),
-    Emerald = Color3.fromRGB(64, 198, 138),
-    Amber = Color3.fromRGB(236, 178, 84),
-    Mono = Color3.fromRGB(196, 202, 214),
-    Rainbow = nil,
+
+local function parseHex(str)
+    local s = tostring(str or ""):gsub("#", "")
+    if #s == 6 then
+        local r = tonumber(s:sub(1, 2), 16)
+        local g = tonumber(s:sub(3, 4), 16)
+        local b = tonumber(s:sub(5, 6), 16)
+        if r and g and b then
+            return Color3.fromRGB(r, g, b)
+        end
+    end
+    return nil
+end
+
+-- full palettes: switching theme recolours the entire UI, not just toggles
+local rgb = Color3.fromRGB
+local THEME_PALETTES = {
+    Dark = {
+        accent = rgb(92, 124, 250), bg = rgb(19, 20, 24), sidebar = rgb(22, 23, 28),
+        content = rgb(23, 24, 30), surface = rgb(31, 33, 41), surfaceHover = rgb(39, 42, 52),
+        rowHover = rgb(27, 29, 36), input = rgb(14, 15, 19), popup = rgb(28, 30, 38),
+        switchOff = rgb(52, 56, 68), text = rgb(232, 234, 240), sub = rgb(150, 156, 170),
+        muted = rgb(104, 110, 124),
+    },
+    Midnight = {
+        accent = rgb(124, 108, 255), bg = rgb(15, 16, 26), sidebar = rgb(18, 19, 32),
+        content = rgb(19, 21, 34), surface = rgb(28, 30, 48), surfaceHover = rgb(36, 39, 60),
+        rowHover = rgb(24, 26, 42), input = rgb(11, 12, 22), popup = rgb(24, 26, 44),
+        switchOff = rgb(46, 48, 72), text = rgb(232, 232, 248), sub = rgb(152, 152, 186),
+        muted = rgb(106, 106, 140),
+    },
+    Rose = {
+        accent = rgb(240, 120, 158), bg = rgb(24, 18, 23), sidebar = rgb(28, 21, 27),
+        content = rgb(29, 22, 28), surface = rgb(40, 30, 38), surfaceHover = rgb(50, 38, 48),
+        rowHover = rgb(34, 26, 33), input = rgb(17, 12, 17), popup = rgb(34, 26, 33),
+        switchOff = rgb(66, 50, 62), text = rgb(245, 232, 238), sub = rgb(180, 152, 166),
+        muted = rgb(130, 104, 118),
+    },
+    Emerald = {
+        accent = rgb(64, 198, 138), bg = rgb(17, 23, 21), sidebar = rgb(20, 27, 25),
+        content = rgb(21, 28, 26), surface = rgb(28, 39, 35), surfaceHover = rgb(35, 48, 43),
+        rowHover = rgb(24, 33, 30), input = rgb(12, 17, 16), popup = rgb(25, 34, 31),
+        switchOff = rgb(45, 62, 56), text = rgb(228, 242, 235), sub = rgb(148, 178, 164),
+        muted = rgb(100, 130, 116),
+    },
+    Amber = {
+        accent = rgb(236, 178, 84), bg = rgb(24, 21, 17), sidebar = rgb(28, 24, 19),
+        content = rgb(29, 25, 20), surface = rgb(41, 35, 27), surfaceHover = rgb(51, 44, 34),
+        rowHover = rgb(34, 29, 23), input = rgb(17, 14, 11), popup = rgb(35, 30, 24),
+        switchOff = rgb(68, 58, 44), text = rgb(244, 237, 224), sub = rgb(181, 166, 142),
+        muted = rgb(132, 118, 96),
+    },
+    Mono = {
+        accent = rgb(196, 202, 214), bg = rgb(20, 20, 22), sidebar = rgb(23, 23, 25),
+        content = rgb(24, 24, 27), surface = rgb(33, 33, 37), surfaceHover = rgb(42, 42, 47),
+        rowHover = rgb(28, 28, 31), input = rgb(14, 14, 16), popup = rgb(30, 30, 34),
+        switchOff = rgb(58, 58, 63), text = rgb(238, 238, 242), sub = rgb(160, 160, 168),
+        muted = rgb(110, 110, 118),
+    },
 }
+THEME_PALETTES.Custom = THEME_PALETTES.Dark
+THEME_PALETTES.Rainbow = THEME_PALETTES.Dark
+local THEME_COLORS = {}
+for name, pal in pairs(THEME_PALETTES) do
+    THEME_COLORS[name] = pal.accent
+end
+THEME_COLORS.Rainbow = nil
+THEME_COLORS.Custom = nil
+
+local COLOR_BINDINGS = {}
+local function paletteKeyOf(col)
+    for k, v in pairs(C) do
+        if v == col then
+            return k
+        end
+    end
+    return nil
+end
+
+local function applyTheme(name)
+    local pal = THEME_PALETTES[name] or THEME_PALETTES.Dark
+    for k in pairs(C) do
+        if pal[k] and k ~= "white" and k ~= "black" and k ~= "ok" and k ~= "warn" and k ~= "err" then
+            C[k] = pal[k]
+        end
+    end
+    local alive = {}
+    for _, b in ipairs(COLOR_BINDINGS) do
+        if b.obj and b.obj.Parent then
+            pcall(function()
+                b.obj[b.prop] = C[b.key]
+            end)
+            alive[#alive + 1] = b
+        end
+    end
+    COLOR_BINDINGS = alive
+end
+
+local function parseColor(v)
+    if typeof(v) == "Color3" then
+        return v
+    end
+    if type(v) == "string" then
+        return parseHex(v)
+    end
+    if type(v) == "table" then
+        local r = v.R or v.r or v[1]
+        local g = v.G or v.g or v[2]
+        local b = v.B or v.b or v[3]
+        if type(r) == "number" and type(g) == "number" and type(b) == "number" then
+            if r > 1 or g > 1 or b > 1 then
+                return Color3.fromRGB(r, g, b)
+            end
+            return Color3.new(r, g, b)
+        end
+    end
+    return nil
+end
+
+local function colorToHSV(c)
+    c = parseColor(c) or DEFAULT_ACCENT
+    local ok, h, sat, val = pcall(function()
+        return c:ToHSV()
+    end)
+    if ok and type(h) == "number" then
+        return h, sat, val
+    end
+    local r, g, b = c.R, c.G, c.B
+    local maxc, minc = math.max(r, g, b), math.min(r, g, b)
+    local d = maxc - minc
+    local hh = 0
+    if d > 1e-6 then
+        if maxc == r then
+            hh = ((g - b) / d) % 6
+        elseif maxc == g then
+            hh = (b - r) / d + 2
+        else
+            hh = (r - g) / d + 4
+        end
+        hh = hh / 6
+    end
+    return hh, (maxc > 0 and d / maxc or 0), maxc
+end
+
 
 local NAMETAG_COLORS = {
     White = Color3.fromRGB(240, 242, 248),
@@ -220,6 +355,12 @@ local function mk(class, props, parent)
     local o = Instance.new(class)
     for k, v in pairs(props) do
         o[k] = v
+        if typeof(v) == "Color3" then
+            local key = paletteKeyOf(v)
+            if key then
+                table.insert(COLOR_BINDINGS, { obj = o, prop = k, key = key })
+            end
+        end
     end
     if parent then
         o.Parent = parent
@@ -241,20 +382,8 @@ local function tween(obj, time, props, style)
     return tw
 end
 
-local function parseHex(str)
-    local s = tostring(str or ""):gsub("#", "")
-    if #s == 6 then
-        local r = tonumber(s:sub(1, 2), 16)
-        local g = tonumber(s:sub(3, 4), 16)
-        local b = tonumber(s:sub(5, 6), 16)
-        if r and g and b then
-            return Color3.fromRGB(r, g, b)
-        end
-    end
-    return nil
-end
-
 local function toHex(c)
+    c = parseColor(c) or DEFAULT_ACCENT
     return string.format("#%02x%02x%02x", math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
 end
 
@@ -1594,7 +1723,7 @@ local function ensurePickerPanel(win)
         round(sw, 4)
         mk("UIStroke", { Color = C.white, Transparency = 0.85, Thickness = 1 }, sw)
         sw.MouseButton1Click:Connect(function()
-            local h, s, v = c:ToHSV()
+            local h, s, v = colorToHSV(c)
             st.h, st.s, st.v = h, s, v
             st.sync()
             st.changed()
@@ -1627,7 +1756,7 @@ local function ensurePickerPanel(win)
         tween(hexSt, 0.14, { Color = C.white, Transparency = 0.9 })
         local c = parseHex(hexBox.Text)
         if c then
-            local h, s, v = c:ToHSV()
+            local h, s, v = colorToHSV(c)
             st.h, st.s, st.v = h, s, v
             st.sync()
             st.changed()
@@ -1666,6 +1795,10 @@ local function buildColorPicker(tab, opts)
     local color = DEFAULT_ACCENT
     local api = {}
     local function apply(c, fire)
+        c = parseColor(c)
+        if not c then
+            return
+        end
         color = c
         swatch.BackgroundColor3 = c
         if opts.Flag then
@@ -1681,12 +1814,7 @@ local function buildColorPicker(tab, opts)
         apply(c, true)
     end
     function api.Set(v, silent)
-        local c
-        if typeof(v) == "Color3" then
-            c = v
-        else
-            c = parseHex(tostring(v))
-        end
+        local c = parseColor(v)
         if c then
             apply(c, not silent)
         end
@@ -1707,7 +1835,7 @@ local function buildColorPicker(tab, opts)
         local panel = ensurePickerPanel(win)
         win._pickerOwner = api
         local st = win._pickerState
-        local h, s, v = color:ToHSV()
+        local h, s, v = colorToHSV(color)
         st.h, st.s, st.v = h, s, v
         st.sync()
         local frame = win._frame
@@ -1729,14 +1857,7 @@ local function buildColorPicker(tab, opts)
     elseif opts.Default ~= nil then
         defC = parseHex(tostring(opts.Default)) or DEFAULT_ACCENT
     end
-    local init = defC
-    if saved ~= nil then
-        if typeof(saved) == "Color3" then
-            init = saved
-        else
-            init = parseHex(tostring(saved)) or defC
-        end
-    end
+    local init = parseColor(saved) or defC
     apply(init, false)
     if opts.Flag then
         win._components[opts.Flag] = { api = api, default = toHex(defC), kind = "colorpicker" }
@@ -1789,6 +1910,11 @@ local function buildSettings(win)
         win:_applyBuiltins()
     end })
     tab:AddColorPicker({ Text = "Accent Color", Default = DEFAULT_ACCENT, Flag = "__accent_hex", Callback = function()
+        win._flags["__theme"] = "Custom"
+        local rec = win._components["__theme"]
+        if rec and rec.api then
+            rec.api.Set("Custom", true)
+        end
         win:_applyBuiltins()
     end })
     tab:AddToggle({ Text = "Rainbow Accent", Default = false, Flag = "__rainbow", Callback = function()
@@ -2000,13 +2126,16 @@ local function createWindow(title, opts)
         end
     end
     function win:_refreshAccent()
+        local name = self._flags["__theme"] or "Dark"
+        if THEME_PALETTES[name] then
+            applyTheme(name)
+        end
         if self._rainbow then
             return
         end
-        local name = self._flags["__theme"] or "Dark"
         local c = THEME_COLORS[name]
         if name == "Custom" then
-            c = parseHex(self._flags["__accent_hex"]) or DEFAULT_ACCENT
+            c = parseColor(self._flags["__accent_hex"]) or DEFAULT_ACCENT
         end
         if c then
             self:_applyAccent(c)
