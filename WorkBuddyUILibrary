@@ -38,7 +38,7 @@ local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
 
 local UILibrary = {}
-UILibrary.Version = "2.1.1"
+UILibrary.Version = "2.1.2"
 UILibrary.Themes = { "Dark", "Midnight", "Rose", "Emerald", "Amber", "Mono", "Custom", "Rainbow" }
 
 -- =========================================================================
@@ -2163,16 +2163,18 @@ local function createWindow(title, opts)
         self._toasts = {}
     end
 
-    -- responsive scaling
+    -- responsive scaling: derived from the viewport vs the reference (default) size.
+    -- It does not depend on the current window size, so dragging the corner grip never
+    -- changes the scale mid-drag (no shrinking / jitter); SetSize clamps to the screen instead.
     resize = function()
         local cam = workspace.CurrentCamera
         if not cam then
             return
         end
         local vp = cam.ViewportSize
-        local bw, bh = win._W, win._H
+        local ref = win._defaultSize or { X = 600, Y = 400 }
         local pad = 16
-        local s = math.clamp(math.min((vp.X - pad) / bw, (vp.Y - pad) / bh, 1), 0.35, 1)
+        local s = math.clamp(math.min((vp.X - pad) / ref.X, (vp.Y - pad) / ref.Y, 1), 0.35, 1)
         if win._flags["__autoscale"] == false then
             s = math.clamp(tonumber(win._flags["__scale"]) or 1, 0.35, 1.5)
         elseif opts.Responsive == false then
@@ -2181,7 +2183,8 @@ local function createWindow(title, opts)
         win._scaleBase = s
         uiScale.Scale = s
         shadowScale.Scale = s
-        if win._moved then
+        if win._moved and not win._resizing then
+            local bw, bh = win._W, win._H
             local halfW = bw * s * 0.5
             local halfH = bh * s * 0.5
             local cur = frame.Position
@@ -2244,7 +2247,7 @@ local function createWindow(title, opts)
     -- sidebar
     local sidebar = mk("Frame", { Name = "Sidebar", Size = UDim2.new(0, 140, 1, 0), BackgroundTransparency = 1, ZIndex = 1 }, frame)
     local sideDivider = mk("Frame", { Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = C.white, BackgroundTransparency = 0.92, BorderSizePixel = 0, ZIndex = 2 }, sidebar)
-    local brand = mk("Frame", { Size = UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1, ZIndex = 2 }, sidebar)
+    local brand = mk("TextButton", { Name = "BrandDrag", Size = UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 2 }, sidebar)
     mk("TextLabel", { Size = UDim2.new(1, -24, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1, Text = title, Font = FONT_BOLD, TextSize = 13, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 4 }, brand)
     mk("Frame", { Size = UDim2.new(1, -24, 0, 1), Position = UDim2.fromOffset(12, 44), BackgroundColor3 = C.white, BackgroundTransparency = 0.93, BorderSizePixel = 0, ZIndex = 4 }, sidebar)
     local tabList = mk("Frame", { Name = "Tabs", Position = UDim2.fromOffset(8, 54), Size = UDim2.new(1, -16, 1, -84), BackgroundTransparency = 1, ZIndex = 2 }, sidebar)
@@ -2252,7 +2255,7 @@ local function createWindow(title, opts)
     mk("TextLabel", { Size = UDim2.new(1, -24, 0, 14), Position = UDim2.new(0, 12, 1, -22), BackgroundTransparency = 1, Text = "UILibrary " .. UILibrary.Version, Font = FONT, TextSize = 10, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 3 }, sidebar)
 
     -- header
-    local titleBar = mk("Frame", { Name = "TitleBar", Position = UDim2.fromOffset(152, 8), Size = UDim2.new(0, 400, 0, 38), BackgroundTransparency = 1, ZIndex = 4 }, frame)
+    local titleBar = mk("TextButton", { Name = "TitleBar", Position = UDim2.fromOffset(152, 8), Size = UDim2.new(0, 400, 0, 38), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 4 }, frame)
     local pageTitle = mk("TextLabel", { Size = UDim2.new(1, 0, 1, 0), Position = UDim2.fromOffset(2, 0), BackgroundTransparency = 1, Text = "", Font = FONT_BOLD, TextSize = 15, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5 }, titleBar)
     local closeBtn = mk("TextButton", { Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, -30, 0, 14), BackgroundColor3 = C.surface, BackgroundTransparency = 1, Text = "×", Font = FONT_BOLD, TextSize = 17, TextColor3 = C.sub, AutoButtonColor = false, ZIndex = 6 }, frame)
     round(closeBtn, 6)
@@ -2304,8 +2307,13 @@ local function createWindow(title, opts)
         end
     end
     function win:SetSize(w, h, silent)
-        local nw = math.clamp(tonumber(w) or self._W, 380, 1400)
-        local nh = math.clamp(tonumber(h) or self._H, 260, 900)
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
+        local sc = math.max(self._scaleBase or 1, 0.1)
+        local maxW = math.max(380, math.min(1400, (vp.X - 8) / sc))
+        local maxH = math.max(260, math.min(900, (vp.Y - 8) / sc))
+        local nw = math.clamp(tonumber(w) or self._W, 380, maxW)
+        local nh = math.clamp(tonumber(h) or self._H, 260, maxH)
         applyLayout(nw, nh)
         resize()
         if not silent then
@@ -2334,43 +2342,69 @@ local function createWindow(title, opts)
         self._flags["__scale"] = nil
         self._flags["__autoscale"] = true
         if self._defaultSize then
-            applyLayout(self._defaultSize.X, self._defaultSize.Y)
-            resize()
+            self:SetSize(self._defaultSize.X, self._defaultSize.Y, true)
             self._moved = false
             frame.Position = UDim2.fromScale(0.5, 0.5)
         end
         self:_scheduleSave()
     end
-    applyLayout(W, H)
-    resize()
+    win:SetSize(W, H, true)
 
     -- dragging (title bar / brand)
+    -- Position offsets live in screen pixels (IgnoreGuiInset = true), so we apply the raw
+    -- pointer delta to the stored Position instead of mixing in AbsolutePosition (which is
+    -- offset by the topbar inset and caused the jump), and we never divide by UIScale.
     local function makeDraggable(handle)
-        local dragging, startMouse, startCX, startCY = false, nil, 0, 0
+        local dragging, dragTouch, dragMouse = false, nil, false
+        local startX, startY, baseX, baseY = 0, 0, 0, 0
         table.insert(win._conns, handle.InputBegan:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            local ut = i.UserInputType
+            if ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch then
+                local cam = workspace.CurrentCamera
+                local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
+                local pos = frame.Position
                 dragging = true
-                startMouse = i.Position
-                startCX = frame.AbsolutePosition.X + frame.AbsoluteSize.X * 0.5
-                startCY = frame.AbsolutePosition.Y + frame.AbsoluteSize.Y * 0.5
+                dragMouse = (ut == Enum.UserInputType.MouseButton1)
+                dragTouch = dragMouse and nil or i
+                startX, startY = i.Position.X, i.Position.Y
+                baseX = vp.X * pos.X.Scale + pos.X.Offset
+                baseY = vp.Y * pos.Y.Scale + pos.Y.Offset
             end
         end))
         table.insert(win._conns, UserInputService.InputChanged:Connect(function(i)
-            if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-                local d = i.Position - startMouse
-                local cam = workspace.CurrentCamera
-                local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
-                local halfW = frame.AbsoluteSize.X * 0.5
-                local halfH = frame.AbsoluteSize.Y * 0.5
-                local cx = math.clamp(startCX + d.X, math.min(halfW * 0.5, vp.X * 0.5), math.max(vp.X - halfW * 0.5, vp.X * 0.5))
-                local cy = math.clamp(startCY + d.Y, math.min(halfH * 0.5, vp.Y * 0.5), math.max(vp.Y - halfH * 0.5, vp.Y * 0.5))
-                frame.Position = UDim2.fromOffset(cx, cy)
-                win._moved = true
+            if not dragging then
+                return
             end
+            local ut = i.UserInputType
+            if ut == Enum.UserInputType.Touch then
+                if not dragTouch or i ~= dragTouch then
+                    return
+                end
+            elseif ut == Enum.UserInputType.MouseMovement then
+                if not dragMouse then
+                    return
+                end
+            else
+                return
+            end
+            local cam = workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
+            local halfW = frame.AbsoluteSize.X * 0.5
+            local halfH = frame.AbsoluteSize.Y * 0.5
+            local nx = math.clamp(baseX + (i.Position.X - startX), math.min(halfW, vp.X * 0.5), math.max(vp.X - halfW, vp.X * 0.5))
+            local ny = math.clamp(baseY + (i.Position.Y - startY), math.min(halfH, vp.Y * 0.5), math.max(vp.Y - halfH, vp.Y * 0.5))
+            frame.Position = UDim2.fromOffset(nx, ny)
+            win._moved = true
         end))
         table.insert(win._conns, UserInputService.InputEnded:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            if not dragging then
+                return
+            end
+            if (dragMouse and i.UserInputType == Enum.UserInputType.MouseButton1)
+                or (dragTouch and i == dragTouch) then
                 dragging = false
+                dragTouch = nil
+                dragMouse = false
             end
         end))
     end
@@ -2378,9 +2412,12 @@ local function createWindow(title, opts)
     makeDraggable(titleBar)
 
     -- bottom-right corner grip: drag to resize the whole UI (size is saved to the config)
-    local grip = mk("TextButton", { Name = "ResizeGrip", Size = UDim2.fromOffset(18, 18), Position = UDim2.new(1, -20, 1, -20), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 9 }, frame)
+    local touchUI = UserInputService.TouchEnabled
+    local gripSize = touchUI and 30 or 20
+    local grip = mk("TextButton", { Name = "ResizeGrip", Size = UDim2.fromOffset(gripSize, gripSize), Position = UDim2.new(1, -(gripSize + 2), 1, -(gripSize + 2)), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 9 }, frame)
     for i = 1, 3 do
-        local line = mk("Frame", { Size = UDim2.fromOffset(2, 4 + i * 2), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(5 + i * 3.4, 5 + i * 3.4), BackgroundColor3 = C.muted, BackgroundTransparency = 0.25, BorderSizePixel = 0, Rotation = -45, ZIndex = 10 }, grip)
+        local off = 4 + i * (gripSize / 7)
+        local line = mk("Frame", { Size = UDim2.fromOffset(2, gripSize * 0.28 + i * 1.5), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(off, off), BackgroundColor3 = C.muted, BackgroundTransparency = 0.25, BorderSizePixel = 0, Rotation = -45, ZIndex = 10 }, grip)
         round(line, 1)
     end
     grip.MouseEnter:Connect(function()
@@ -2397,29 +2434,59 @@ local function createWindow(title, opts)
             end
         end
     end)
-    local resizing, rsW, rsH, rsMouse, rsTopLeft = false, 0, 0, nil, nil
+    local resizing, resizeTouch, resizeMouse = false, nil, false
+    local rsW, rsH, startX, startY, baseCX, baseCY = 0, 0, 0, 0, 0, 0
     grip.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        local ut = i.UserInputType
+        if ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch then
+            local cam = workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
+            local pos = frame.Position
             resizing = true
+            win._resizing = true
+            resizeMouse = (ut == Enum.UserInputType.MouseButton1)
+            resizeTouch = resizeMouse and nil or i
             rsW, rsH = win._W, win._H
-            rsMouse = i.Position
-            rsTopLeft = frame.AbsolutePosition
+            startX, startY = i.Position.X, i.Position.Y
+            baseCX = vp.X * pos.X.Scale + pos.X.Offset
+            baseCY = vp.Y * pos.Y.Scale + pos.Y.Offset
         end
     end)
     table.insert(win._conns, UserInputService.InputChanged:Connect(function(i)
-        if resizing and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-            local sc = math.max(uiScale.Scale, 0.1)
-            local d = (i.Position - rsMouse) / sc
-            local nw = math.clamp(rsW + d.X, 380, 1400)
-            local nh = math.clamp(rsH + d.Y, 260, 900)
-            win:SetSize(nw, nh, true)
-            frame.Position = UDim2.fromOffset(rsTopLeft.X + nw * sc * 0.5, rsTopLeft.Y + nh * sc * 0.5)
-            win._moved = true
+        if not resizing then
+            return
         end
+        local ut = i.UserInputType
+        if ut == Enum.UserInputType.Touch then
+            if not resizeTouch or i ~= resizeTouch then
+                return
+            end
+        elseif ut == Enum.UserInputType.MouseMovement then
+            if not resizeMouse then
+                return
+            end
+        else
+            return
+        end
+        local sc = math.max(uiScale.Scale, 0.1)
+        local nw = rsW + (i.Position.X - startX) / sc
+        local nh = rsH + (i.Position.Y - startY) / sc
+        local oldW, oldH = win._W, win._H
+        win:SetSize(nw, nh, true)
+        -- keep the top-left corner pinned using screen-space Position (no AbsolutePosition)
+        frame.Position = UDim2.fromOffset(baseCX + (win._W - oldW) * sc * 0.5, baseCY + (win._H - oldH) * sc * 0.5)
+        win._moved = true
     end))
     table.insert(win._conns, UserInputService.InputEnded:Connect(function(i)
-        if resizing and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+        if not resizing then
+            return
+        end
+        if (resizeMouse and i.UserInputType == Enum.UserInputType.MouseButton1)
+            or (resizeTouch and i == resizeTouch) then
             resizing = false
+            resizeMouse = false
+            resizeTouch = nil
+            win._resizing = false
             win._flags["__size"] = { X = win._W, Y = win._H }
             win:_scheduleSave()
         end
