@@ -1,5 +1,5 @@
 --[[
-    UILibrary v2.1.4 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
+    UILibrary v2.1.5 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
     Design: flat dark neutral surfaces, hairline borders, one accent colour used only for
     state (switch ON, active tab, selected item, slider fill). No emoji, no heavy gradients.
 
@@ -23,7 +23,11 @@
     Library methods: CreateWindow(title, opts), Notify(opts), GetFlag, SetFlag, SaveConfig,
                      AddLocale(code, map), SetLocale(code), SetTheme(name), Popup(opts), DestroyAll()
     Window opts:     Size = {X=, Y=}, ConfigName = "...", Settings = true/false,
-                     ToggleKey = "LeftControl", Responsive = true, Scale = 1, Locale = "en"
+                     ToggleKey = "LeftControl", Responsive = true, Scale = 1, Locale = "en",
+                     AutoExecuteUrl = "https://...", AutoExecuteSource = "script text"
+    Config UI:       Settings tab -> Configuration: Auto Load, Auto Execute, Config Name,
+                     Config List, Auto Save, Save Config, Load Config, Delete Config, Reset Config
+                     Configs are stored in /UILibrary/<ConfigName>.json (index: /UILibrary/_index.json)
 
     Drag the title bar to move the window. Drag the bottom-right corner grip to resize it
     (the size is saved in the config). The UI auto-scales to fit phones and PCs.
@@ -283,8 +287,18 @@ local LOCALES = {
         ["Nametag Size"] = "حجم الاسم",
         ["Configuration"] = "الإعدادات المحفوظة",
         ["Auto Save"] = "حفظ تلقائي",
+        ["Auto Load"] = "تحميل تلقائي",
+        ["Auto Execute"] = "تنفيذ تلقائي",
+        ["Config Name"] = "اسم الإعدادات",
+        ["Config List"] = "قائمة الإعدادات",
         ["Save Config"] = "حفظ الإعدادات",
+        ["Load Config"] = "تحميل الإعدادات",
+        ["Delete Config"] = "حذف الإعدادات",
         ["Reset Config"] = "إعادة تعيين الإعدادات",
+        ["Settings saved"] = "تم حفظ الإعدادات",
+        ["Settings loaded"] = "تم تحميل الإعدادات",
+        ["No saved config"] = "لا توجد إعدادات محفوظة",
+        ["Active config: "] = "الإعدادات النشطة: ",
         ["Unload UI (clean up)"] = "إغلاق الواجهة (تنظيف)",
         ["Confirm"] = "تأكيد",
         ["Cancel"] = "إلغاء",
@@ -545,6 +559,116 @@ local function writeConfigFile(name, data)
         writefile(path, HttpService:JSONEncode(data))
     end)
     return ok
+end
+
+-- config index (per window title): active config name, auto load, auto execute
+local INDEX_NAME = "_index"
+local AUTOEXEC_DIR = "autoexec"
+
+local function readIndex()
+    if not HAS_FS then
+        return {}
+    end
+    local data = readConfigFile(INDEX_NAME)
+    return type(data) == "table" and data or {}
+end
+
+local function writeIndex(idx)
+    return writeConfigFile(INDEX_NAME, idx)
+end
+
+local function listConfigNames()
+    local found = {}
+    if HAS_FS and type(listfiles) == "function" then
+        local ok, files = pcall(function()
+            if HAS_DIR then
+                return isfolder(CONFIG_DIR) and listfiles(CONFIG_DIR) or {}
+            end
+            return listfiles()
+        end)
+        if ok and type(files) == "table" then
+            for _, path in ipairs(files) do
+                local base = tostring(path):match("([^/\\]+)$") or tostring(path)
+                local name = base:match("^(.+)%.json$")
+                if name and name ~= INDEX_NAME then
+                    if not HAS_DIR then
+                        name = name:gsub("^UILibrary_", "")
+                    end
+                    if name ~= "" and name ~= INDEX_NAME then
+                        found[name] = true
+                    end
+                end
+            end
+        end
+    end
+    local out = {}
+    for n in pairs(found) do
+        out[#out + 1] = n
+    end
+    table.sort(out)
+    return out
+end
+
+local function deleteConfigFile(name)
+    if not HAS_FS or not name or type(delfile) ~= "function" then
+        return false
+    end
+    local ok = pcall(function()
+        local p = configPath(name)
+        if isfile(p) then
+            delfile(p)
+        end
+    end)
+    return ok
+end
+
+local function autoExecPath(title)
+    local n = sanitizeName(title)
+    if HAS_DIR then
+        return AUTOEXEC_DIR .. "/" .. n .. ".lua"
+    end
+    return "autoexec_" .. n .. ".lua"
+end
+
+local function writeAutoExecute(title, source)
+    if not HAS_FS or type(source) ~= "string" or source == "" then
+        return false
+    end
+    return pcall(function()
+        if HAS_DIR and not isfolder(AUTOEXEC_DIR) then
+            makefolder(AUTOEXEC_DIR)
+        end
+        writefile(autoExecPath(title), source)
+    end)
+end
+
+local function removeAutoExecute(title)
+    if not HAS_FS or type(delfile) ~= "function" then
+        return false
+    end
+    return pcall(function()
+        local p = autoExecPath(title)
+        if isfile(p) then
+            delfile(p)
+        end
+    end)
+end
+
+-- these are managed by the index / config UI, not stored inside individual config files
+local NON_CONFIG_FLAGS = {
+    __configname = true,
+    __configlist = true,
+    __autoload = true,
+    __autoexecute = true,
+}
+local function configPayload(flags)
+    local out = {}
+    for k, v in pairs(flags or {}) do
+        if not NON_CONFIG_FLAGS[k] then
+            out[k] = v
+        end
+    end
+    return out
 end
 
 -- =========================================================================
@@ -1995,12 +2119,69 @@ local function buildSettings(win)
         win:_applyBuiltins()
     end })
     tab:AddSection({ Text = "Configuration" })
+    local configOptions = win:GetConfigList()
+    if win._configName and not table.find(configOptions, win._configName) then
+        configOptions[#configOptions + 1] = win._configName
+        table.sort(configOptions)
+    end
+    tab:AddToggle({ Text = "Auto Load", Default = win._autoLoad ~= false, Flag = "__autoload", Callback = function(v)
+        win:SetAutoLoad(v)
+        win:_applyBuiltins()
+    end })
+    tab:AddToggle({ Text = "Auto Execute", Default = win._autoExecute == true, Flag = "__autoexecute", Callback = function(v)
+        local ok = win:SetAutoExecute(v)
+        win:_applyBuiltins()
+        if v and not ok then
+            win:Notify({ Title = "Config", Text = "Auto Execute: set AutoExecuteUrl or AutoExecuteSource in CreateWindow", Type = "Warn" })
+        end
+    end })
+    tab:AddTextBox({ Text = "Config Name", Placeholder = "config name", Default = win._configName or "", Flag = "__configname", Callback = function(v)
+        local n = win:SetConfigName(v)
+        win:_refreshConfigControls()
+        win:Notify({ Title = "Config", Text = n and ("Active config: " .. n) or "Config disabled", Type = "Info" })
+    end })
+    tab:AddDropdown({ Text = "Config List", Options = configOptions, Default = win._configName or configOptions[1] or "Select...", Flag = "__configlist", Callback = function(v)
+        if v == "Select..." or not v then
+            return
+        end
+        win:SetConfigName(v)
+        win:_refreshConfigControls()
+        if win._autoLoad ~= false then
+            if win:LoadConfig(v) then
+                win:Notify({ Title = "Config", Text = "Loaded: " .. v, Type = "Success" })
+            else
+                win:Notify({ Title = "Config", Text = "No saved config", Type = "Warn" })
+            end
+        else
+            win:Notify({ Title = "Config", Text = "Active config: " .. v, Type = "Info" })
+        end
+    end })
     tab:AddToggle({ Text = "Auto Save", Default = true, Flag = "__autosave", Callback = function()
         win:_applyBuiltins()
     end })
     tab:AddButton({ Text = "Save Config", Callback = function()
-        win:SaveConfig()
-        win:Notify({ Title = "Config", Text = "Settings saved", Type = "Success" })
+        if win:SaveConfig() then
+            win:_refreshConfigControls()
+            win:Notify({ Title = "Config", Text = "Settings saved", Type = "Success" })
+        else
+            win:Notify({ Title = "Config", Text = "File saving unavailable", Type = "Warn" })
+        end
+    end })
+    tab:AddButton({ Text = "Load Config", Callback = function()
+        if win:LoadConfig() then
+            win:Notify({ Title = "Config", Text = "Settings loaded", Type = "Success" })
+        else
+            win:Notify({ Title = "Config", Text = "No saved config", Type = "Warn" })
+        end
+    end })
+    tab:AddButton({ Text = "Delete Config", Callback = function()
+        local n = win._configName
+        if n and win:DeleteConfig(n) then
+            win:_refreshConfigControls()
+            win:Notify({ Title = "Config", Text = "Deleted: " .. n, Type = "Info" })
+        else
+            win:Notify({ Title = "Config", Text = "Nothing to delete", Type = "Warn" })
+        end
     end })
     tab:AddButton({ Text = "Reset Config", Callback = function()
         win:ResetConfig()
@@ -2028,11 +2209,22 @@ local function createWindow(title, opts)
     local W = math.clamp(tonumber(size.X) or tonumber(size.Width) or 600, 380, 1400)
     local H = math.clamp(tonumber(size.Y) or tonumber(size.Height) or 400, 260, 900)
     local defaultW, defaultH = W, H
+    local idx = readIndex()
+    local entry = type(idx[title]) == "table" and idx[title] or {}
+    local autoLoad = entry.autoLoad ~= false
+    local autoExecute = entry.autoExecute == true
     local configName = opts.ConfigName
     if configName == nil then
-        configName = title
+        configName = entry.active or title
     elseif configName == false then
         configName = nil
+    end
+    local autoExecSource = opts.AutoExecuteSource or opts.ScriptSource or UILibrary._scriptSource or _G.__UILIB_SCRIPT_SOURCE or ""
+    if type(opts.AutoExecuteUrl) == "string" and opts.AutoExecuteUrl ~= "" and autoExecSource == "" then
+        autoExecSource = 'loadstring(game:HttpGet("' .. opts.AutoExecuteUrl:gsub('"', "") .. '"))()'
+    end
+    if autoExecute then
+        writeAutoExecute(title, autoExecSource)
     end
 
     local pg = lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 15)
@@ -2040,7 +2232,12 @@ local function createWindow(title, opts)
         return nil
     end
 
-    local flags = (configName and readConfigFile(configName)) or {}
+    local flags = (configName and autoLoad and readConfigFile(configName)) or {}
+    -- index-managed settings take precedence over values saved inside config files
+    flags["__autoload"] = autoLoad
+    flags["__autoexecute"] = autoExecute
+    flags["__configname"] = configName or ""
+    flags["__configlist"] = configName or "Select..."
     local savedSize = type(flags["__size"]) == "table" and flags["__size"] or nil
     if savedSize then
         W = math.clamp(tonumber(savedSize.X) or W, 380, 1400)
@@ -2057,6 +2254,11 @@ local function createWindow(title, opts)
         _H = H,
         _defaultSize = { X = defaultW, Y = defaultH },
         _configName = configName,
+        _autoLoad = autoLoad,
+        _autoExecute = autoExecute,
+        _autoExecSource = autoExecSource,
+        _suppressSave = false,
+        _settingsBuilt = false,
         _flags = flags,
         _locale = localeCode(flags["__locale"]) or localeCode(opts.Locale) or UILibrary._defaultLocale or DEFAULT_LOCALE,
         _texts = {},
@@ -2169,7 +2371,7 @@ local function createWindow(title, opts)
         closePopup(self)
     end
     function win:_scheduleSave()
-        if self._destroyed or not self._configName then
+        if self._destroyed or not self._configName or self._suppressSave then
             return
         end
         if self._flags["__autosave"] == false then
@@ -2186,11 +2388,119 @@ local function createWindow(title, opts)
             end
         end)
     end
-    function win:SaveConfig()
-        if not self._configName then
+    function win:_updateIndex()
+        local idx = readIndex()
+        local e = type(idx[self.Title]) == "table" and idx[self.Title] or {}
+        e.active = self._configName
+        e.autoLoad = self._autoLoad ~= false
+        e.autoExecute = self._autoExecute == true
+        idx[self.Title] = e
+        writeIndex(idx)
+    end
+    function win:_suppressed(fn)
+        local old = self._suppressSave
+        self._suppressSave = true
+        local ok, err = pcall(fn)
+        self._suppressSave = old
+        return ok, err
+    end
+    function win:_refreshConfigControls()
+        self:_suppressed(function()
+            local list = self._components["__configlist"]
+            if list and list.api and list.api.SetOptions then
+                local opts = self:GetConfigList()
+                if self._configName and not table.find(opts, self._configName) then
+                    opts[#opts + 1] = self._configName
+                    table.sort(opts)
+                end
+                if #opts == 0 then
+                    opts = { "Select..." }
+                end
+                list.api.SetOptions(opts)
+                list.api.Set(self._configName or opts[1], true)
+            end
+            local nameRow = self._components["__configname"]
+            if nameRow and nameRow.api then
+                nameRow.api.Set(self._configName or "", true)
+            end
+            local al = self._components["__autoload"]
+            if al and al.api then
+                al.api.Set(self._autoLoad ~= false, true)
+            end
+            local ae = self._components["__autoexecute"]
+            if ae and ae.api then
+                ae.api.Set(self._autoExecute == true, true)
+            end
+        end)
+    end
+    function win:GetConfigName()
+        return self._configName
+    end
+    function win:GetConfigList()
+        return listConfigNames()
+    end
+    function win:SetConfigName(name)
+        local n = sanitizeName(tostring(name or ""))
+        if n == "" or n == "Select..." then
+            n = nil
+        end
+        self._configName = n
+        self._flags["__configname"] = n or ""
+        self:_updateIndex()
+        return n
+    end
+    function win:SelectConfig(name)
+        self:SetConfigName(name)
+        self:_refreshConfigControls()
+        if self._autoLoad ~= false then
+            return self:LoadConfig()
+        end
+        return false
+    end
+    function win:SetAutoLoad(v)
+        self._autoLoad = v and true or false
+        self._flags["__autoload"] = self._autoLoad
+        self:_updateIndex()
+        return self._autoLoad
+    end
+    function win:SetAutoExecute(v)
+        self._autoExecute = v and true or false
+        self._flags["__autoexecute"] = self._autoExecute
+        self:_updateIndex()
+        if self._autoExecute then
+            local src = self._autoExecSource
+            if type(src) ~= "string" or src == "" then
+                src = UILibrary._scriptSource or _G.__UILIB_SCRIPT_SOURCE or ""
+            end
+            return writeAutoExecute(self.Title, src)
+        end
+        removeAutoExecute(self.Title)
+        return true
+    end
+    function win:SetAutoExecuteSource(src)
+        self._autoExecSource = tostring(src or "")
+        if self._autoExecute then
+            return writeAutoExecute(self.Title, self._autoExecSource)
+        end
+        return true
+    end
+    function win:DeleteConfig(name)
+        local n = name or self._configName
+        if not n then
             return false
         end
-        return writeConfigFile(self._configName, self._flags)
+        local ok = deleteConfigFile(n)
+        if ok and n == self._configName then
+            self:_updateIndex()
+        end
+        return ok
+    end
+    function win:SaveConfig(name)
+        local n = name or self._configName
+        if not n then
+            return false
+        end
+        return writeConfigFile(n, configPayload(self._flags))
     end
     function win:ResetConfig()
         for flag, rec in pairs(self._components) do
@@ -2209,13 +2519,15 @@ local function createWindow(title, opts)
             resize()
         end
         self:_applyBuiltins()
+        self:_refreshConfigControls()
         self:SaveConfig()
     end
-    function win:LoadConfig()
-        if not self._configName then
+    function win:LoadConfig(name)
+        local n = name or self._configName
+        if not n then
             return false
         end
-        local data = readConfigFile(self._configName)
+        local data = readConfigFile(n)
         if type(data) ~= "table" then
             return false
         end
