@@ -1,5 +1,5 @@
 --[[
-    UILibrary v2.1.3 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
+    UILibrary v2.1.4 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
     Design: flat dark neutral surfaces, hairline borders, one accent colour used only for
     state (switch ON, active tab, selected item, slider fill). No emoji, no heavy gradients.
 
@@ -38,7 +38,7 @@ local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
 
 local UILibrary = {}
-UILibrary.Version = "2.1.3"
+UILibrary.Version = "2.1.4"
 UILibrary.Themes = { "Dark", "Midnight", "Rose", "Emerald", "Amber", "Mono", "Custom", "Rainbow" }
 
 -- =========================================================================
@@ -136,7 +136,7 @@ end
 THEME_COLORS.Rainbow = nil
 THEME_COLORS.Custom = nil
 
-local COLOR_BINDINGS = {}
+local COLOR_BINDINGS = setmetatable({}, { __mode = "k" })
 local function paletteKeyOf(col)
     for k, v in pairs(C) do
         if v == col then
@@ -153,16 +153,15 @@ local function applyTheme(name)
             C[k] = pal[k]
         end
     end
-    local alive = {}
-    for _, b in ipairs(COLOR_BINDINGS) do
-        if b.obj and b.obj.Parent then
+    for obj, b in pairs(COLOR_BINDINGS) do
+        if obj and obj.Parent then
             pcall(function()
-                b.obj[b.prop] = C[b.key]
+                obj[b.prop] = C[b.key]
             end)
-            alive[#alive + 1] = b
+        else
+            COLOR_BINDINGS[obj] = nil
         end
     end
-    COLOR_BINDINGS = alive
 end
 
 local function parseColor(v)
@@ -358,7 +357,7 @@ local function mk(class, props, parent)
         if typeof(v) == "Color3" then
             local key = paletteKeyOf(v)
             if key then
-                table.insert(COLOR_BINDINGS, { obj = o, prop = k, key = key })
+                COLOR_BINDINGS[o] = { prop = k, key = key }
             end
         end
     end
@@ -428,6 +427,20 @@ local function getGuiRoots()
 end
 
 local function sweepStale()
+    -- disconnect RBXScriptConnections of windows whose GUI was destroyed by an older run
+    for _, w in pairs(WINDOWS) do
+        if type(w) == "table" and not w._destroyed and type(w.Destroy) == "function" then
+            local alive = false
+            pcall(function()
+                alive = (w._frame ~= nil and w._frame.Parent ~= nil)
+            end)
+            if not alive then
+                pcall(function()
+                    w:Destroy()
+                end)
+            end
+        end
+    end
     for _, root in ipairs(getGuiRoots()) do
         local ok, kids = pcall(function()
             return root:GetChildren()
@@ -545,9 +558,20 @@ end
 local function closePopup(win)
     if win._popup then
         win._popup.Visible = false
+        -- Destroy dynamic option rows so they are not pinned by the popup or accent bindings
+        for _, c in ipairs(win._popup:GetChildren()) do
+            if c:IsA("TextButton") or c:IsA("TextLabel") then
+                pcall(function()
+                    c:Destroy()
+                end)
+            end
+        end
     end
     if win._picker then
         win._picker.Visible = false
+    end
+    if win._popupBindings then
+        table.clear(win._popupBindings)
     end
     win._pickerOwner = nil
 end
