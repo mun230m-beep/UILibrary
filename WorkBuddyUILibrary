@@ -13,7 +13,7 @@
 
     Window methods:  CreateTab(name, icon), SelectTab(name), BuildSettings(), Notify(opts),
                      Popup(opts), Confirm(opts), Show(), Hide(), Toggle(),
-                     Minimize(), Restore(), SetMinimized(on), SetPanelHooks(statusFn, statsFn),
+                     Minimize(), Restore(), SetMinimized(on),
                      SetFlag(name, value), GetFlag(name, default), SetSize(w, h), GetSize(),
                      SetScale(scale | "auto"), SetLocale(code), SetTheme(name),
                      SaveConfig(), LoadConfig(), ResetConfig(), ExportConfig(), ImportConfig(str),
@@ -326,11 +326,7 @@ local LOCALES = {
         ["Theme"] = "السمة",
         ["Accent Color"] = "لون التمييز",
         ["Rainbow Accent"] = "لون قوس قزح",
-        ["Stream-Proof Mode"] = "وضع إخفاء البث",
         ["Show FPS & Ping"] = "عرض FPS والبنق",
-        ["Panels & Anti AFK"] = "اللوحات ومنع الخروج",
-        ["Show Status Panel"] = "إظهار لوحة الحالة",
-        ["Show Live Stats Panel"] = "إظهار لوحة الإحصائيات",
         ["Anti AFK"] = "منع الخروج AFK",
         ["Interface"] = "الواجهة",
         ["Language"] = "اللغة",
@@ -2135,20 +2131,10 @@ local function buildSettings(win)
     tab:AddToggle({ Text = "Rainbow Accent", Default = false, Flag = "__rainbow", Callback = function()
         win:_applyBuiltins()
     end })
-    tab:AddToggle({ Text = "Stream-Proof Mode", Default = false, Flag = "__streamproof", Callback = function()
-        win:_applyBuiltins()
-    end })
     tab:AddToggle({ Text = "Show FPS & Ping", Default = true, Flag = "__perf", Callback = function()
         win:_applyBuiltins()
     end })
-    tab:AddSection({ Text = "Panels & Anti AFK" })
-    tab:AddToggle({ Text = "Show Status Panel", Default = true, Flag = "c_Settings_tgl_Show_Status_Panel", Callback = function()
-        win:_applyBuiltins()
-    end })
-    tab:AddToggle({ Text = "Show Live Stats Panel", Default = false, Flag = "c_Settings_tgl_Show_Live_Stats_Panel", Callback = function()
-        win:_applyBuiltins()
-    end })
-    tab:AddToggle({ Text = "Anti AFK", Default = true, Flag = "c_Settings_tgl_Anti_AFK", Callback = function()
+    tab:AddToggle({ Text = "Anti AFK", Default = true, Flag = "__anti_afk", Callback = function()
         win:_applyBuiltins()
     end })
     tab:AddSection({ Text = "Interface" })
@@ -3329,12 +3315,19 @@ local function createWindow(title, opts)
     -- built-in state appliers
     function win:_applyFontSize()
         local mult = math.clamp(tonumber(self._flags["__font_size"]) or 1.12, 0.9, 1.4)
+        -- Roblox Instances are userdata: rawget/rawset on them throws, so cache base
+        -- TextSize in a plain Lua table keyed by Instance instead.
+        local cache = self._fontBaseCache
+        if not cache then
+            cache = {}
+            self._fontBaseCache = cache
+        end
         for _, d in ipairs(self._frame:GetDescendants()) do
-            if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
-                local base = rawget(d, "_uiBaseTextSize")
+            if type(d.IsA) == "function" and (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")) then
+                local base = cache[d]
                 if not base then
                     base = tonumber(d.TextSize) or 13
-                    rawset(d, "_uiBaseTextSize", base)
+                    cache[d] = base
                 end
                 d.TextSize = base * mult
             end
@@ -3493,7 +3486,6 @@ local function createWindow(title, opts)
             return
         end
         self._rainbow = self._flags["__rainbow"] == true
-        self._streamProof = self._flags["__streamproof"] == true
         self._toggleKey = tostring(self._flags["__toggle_key"] or "LeftControl")
         local loc = localeCode(self._flags["__locale"])
         if loc and loc ~= self._locale then
@@ -3503,30 +3495,12 @@ local function createWindow(title, opts)
         for _, fn in ipairs(self._themeHooks) do
             pcall(fn, self._accent)
         end
-        self:_applyStreamProof()
         self:_applyFontSize()
         self:_setPerfVisible(self._flags["__perf"] ~= false)
         self:_applyNametag()
-        local statusOn = self._flags["c_Settings_tgl_Show_Status_Panel"] ~= false
-        if self._onStatusPanel and statusOn ~= self._lastStatusPanel then
-            self._lastStatusPanel = statusOn
-            pcall(self._onStatusPanel, statusOn)
-        end
-        local statsOn = self._flags["c_Settings_tgl_Show_Live_Stats_Panel"] == true
-        if self._onStatsPanel and statsOn ~= self._lastStatsPanel then
-            self._lastStatsPanel = statsOn
-            pcall(self._onStatsPanel, statsOn)
-        end
         if resize then
             resize()
         end
-    end
-    function win:SetPanelHooks(statusFn, statsFn)
-        self._onStatusPanel = statusFn
-        self._onStatsPanel = statsFn
-        self._lastStatusPanel = nil
-        self._lastStatsPanel = nil
-        self:_applyBuiltins()
     end
     function win:BuildSettings()
         return buildSettings(self)
@@ -3666,7 +3640,7 @@ local function createWindow(title, opts)
             if win._destroyed then
                 break
             end
-            if win._flags["c_Settings_tgl_Anti_AFK"] ~= false then
+            if win._flags["__anti_afk"] ~= false then
                 local now = os.clock()
                 if now - lastPulse >= 25 then
                     lastPulse = now
