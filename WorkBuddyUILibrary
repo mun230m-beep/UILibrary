@@ -2914,6 +2914,7 @@ local function createWindow(title, opts)
     local titleBar = mk("TextButton", { Name = "TitleBar", Position = UDim2.fromOffset(152, 8), Size = UDim2.new(0, 400, 0, 38), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 4 }, frame)
     local pageTitle = mk("TextLabel", { Size = UDim2.new(1, 0, 1, 0), Position = UDim2.fromOffset(2, 0), BackgroundTransparency = 1, Text = "", Font = FONT_BOLD, TextSize = 15, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5 }, titleBar)
     local MIN_H = 54
+    local content -- assigned below, before SetMinimized is ever called
     local applyLayout
     local minBtn = mk("TextButton", { Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, -60, 0, 14), BackgroundColor3 = C.surface, BackgroundTransparency = 1, Text = "–", Font = FONT_BOLD, TextSize = 17, TextColor3 = C.sub, AutoButtonColor = false, ZIndex = 6 }, frame)
     round(minBtn, 6)
@@ -2950,7 +2951,9 @@ local function createWindow(title, opts)
                 self._pickerOwner = nil
             end
             sidebar.Visible = false
-            content.Visible = false
+            if content then
+                content.Visible = false
+            end
             titleBar.Position = UDim2.fromOffset(8, 8)
             titleBar.Size = UDim2.new(1, -74, 0, 38)
             minBtn.Text = "+"
@@ -2958,12 +2961,17 @@ local function createWindow(title, opts)
             tween(shadow, 0.3, { Size = UDim2.fromOffset(self._W, MIN_H) }, Enum.EasingStyle.Quad)
         else
             sidebar.Visible = true
-            content.Visible = true
+            if content then
+                content.Visible = true
+            end
             minBtn.Text = "–"
-            applyLayout(self._W, self._fullH or H)
+            local targetH = self._fullH or H
+            applyLayout(self._W, targetH)
             resize()
-            tween(frame, 0.32, { Size = UDim2.fromOffset(self._W, self._fullH or H) }, Enum.EasingStyle.Quad)
-            tween(shadow, 0.32, { Size = UDim2.fromOffset(self._W, self._fullH or H) }, Enum.EasingStyle.Quad)
+            frame.Size = UDim2.fromOffset(self._W, MIN_H)
+            shadow.Size = UDim2.fromOffset(self._W, MIN_H)
+            tween(frame, 0.32, { Size = UDim2.fromOffset(self._W, targetH) }, Enum.EasingStyle.Quad)
+            tween(shadow, 0.32, { Size = UDim2.fromOffset(self._W, targetH) }, Enum.EasingStyle.Quad)
         end
     end
     function win:Minimize()
@@ -2978,7 +2986,7 @@ local function createWindow(title, opts)
 
     -- content + popup
     local TOP_Y = 48
-    local content = mk("Frame", { Name = "Content", Position = UDim2.fromOffset(152, TOP_Y), Size = UDim2.new(0, 400, 1, -(TOP_Y + 12)), BackgroundColor3 = C.content, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 1 }, frame)
+    content = mk("Frame", { Name = "Content", Position = UDim2.fromOffset(152, TOP_Y), Size = UDim2.new(0, 400, 1, -(TOP_Y + 12)), BackgroundColor3 = C.content, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 1 }, frame)
     round(content, 8)
     border(content, 0.93)
     local popup = mk("ScrollingFrame", { Name = "Popup", Visible = false, BackgroundColor3 = C.popup, ZIndex = 60, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = C.switchOff, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Size = UDim2.fromOffset(160, 120), ClipsDescendants = true }, frame)
@@ -3711,7 +3719,36 @@ local function createWindow(title, opts)
         end
     end)
 
-    -- universal Anti AFK (plain VirtualUser pulse; works in any Roblox game)
+    -- universal Anti AFK (works in any Roblox game): click + tiny forward tap (<1 stud)
+    local function antiAfkPulse()
+        local ok = pcall(function()
+            local vu = game:GetService("VirtualUser")
+            vu:CaptureController()
+            vu:ClickButton1(Vector2.new(4, 4))
+        end)
+        pcall(function()
+            local vim = game:GetService("VirtualInputManager")
+            vim:SendKeyEvent(true, Enum.KeyCode.W, false, game)
+            task.wait(0.04)
+            vim:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+        end)
+        if not ok then
+            pcall(function()
+                local vim = game:GetService("VirtualInputManager")
+                vim:SendMouseButtonEvent(4, 4, 0, true, game, 0)
+                task.wait(0.03)
+                vim:SendMouseButtonEvent(4, 4, 0, false, game, 0)
+            end)
+        end
+    end
+    local okIdle, idleConn = pcall(function()
+        return lp and lp.Idled and lp.Idled:Connect(function()
+            antiAfkPulse()
+        end)
+    end)
+    if okIdle and idleConn then
+        table.insert(win._conns, idleConn)
+    end
     task.spawn(function()
         local lastPulse = os.clock()
         while not win._destroyed do
@@ -3721,21 +3758,9 @@ local function createWindow(title, opts)
             end
             if win._flags["__anti_afk"] ~= false then
                 local now = os.clock()
-                if now - lastPulse >= 25 then
+                if now - lastPulse >= 12 then
                     lastPulse = now
-                    local ok = pcall(function()
-                        local vu = game:GetService("VirtualUser")
-                        vu:CaptureController()
-                        vu:ClickButton1(Vector2.new(4, 4))
-                    end)
-                    if not ok then
-                        pcall(function()
-                            local vim = game:GetService("VirtualInputManager")
-                            vim:SendMouseButtonEvent(4, 4, 0, true, game, 0)
-                            task.wait(0.03)
-                            vim:SendMouseButtonEvent(4, 4, 0, false, game, 0)
-                        end)
-                    end
+                    antiAfkPulse()
                 end
             end
         end
