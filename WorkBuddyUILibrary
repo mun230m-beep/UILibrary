@@ -1,5 +1,5 @@
 --[[
-    UILibrary v2.1.5 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
+    UILibrary v2.1.6 "Wind" - standalone Roblox UI library (single file, loadstring-ready)
     Design: flat dark neutral surfaces, hairline borders, one accent colour used only for
     state (switch ON, active tab, selected item, slider fill). No emoji, no heavy gradients.
 
@@ -42,8 +42,8 @@ local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
 
 local UILibrary = {}
-UILibrary.Version = "2.1.4"
-UILibrary.Themes = { "Dark", "Midnight", "Rose", "Emerald", "Amber", "Mono", "Custom", "Rainbow" }
+UILibrary.Version = "2.1.6"
+UILibrary.Themes = { "Dark", "Midnight", "Rose", "Emerald", "Amber", "Mono", "Ocean", "Violet", "Crimson", "Custom", "Rainbow" }
 
 -- =========================================================================
 -- palette (neutral dark scale + one accent)
@@ -130,6 +130,27 @@ local THEME_PALETTES = {
         switchOff = rgb(58, 58, 63), text = rgb(238, 238, 242), sub = rgb(160, 160, 168),
         muted = rgb(110, 110, 118),
     },
+    Ocean = {
+        accent = rgb(56, 189, 248), bg = rgb(13, 20, 27), sidebar = rgb(16, 24, 32),
+        content = rgb(17, 26, 35), surface = rgb(25, 38, 50), surfaceHover = rgb(33, 49, 64),
+        rowHover = rgb(21, 32, 42), input = rgb(10, 16, 22), popup = rgb(22, 34, 45),
+        switchOff = rgb(42, 60, 78), text = rgb(230, 241, 250), sub = rgb(144, 168, 188),
+        muted = rgb(98, 122, 142),
+    },
+    Violet = {
+        accent = rgb(167, 139, 250), bg = rgb(19, 16, 28), sidebar = rgb(23, 19, 34),
+        content = rgb(24, 20, 36), surface = rgb(35, 30, 51), surfaceHover = rgb(45, 39, 65),
+        rowHover = rgb(29, 25, 43), input = rgb(14, 12, 21), popup = rgb(31, 26, 46),
+        switchOff = rgb(58, 50, 82), text = rgb(238, 232, 252), sub = rgb(166, 156, 194),
+        muted = rgb(116, 106, 144),
+    },
+    Crimson = {
+        accent = rgb(239, 83, 98), bg = rgb(24, 15, 17), sidebar = rgb(29, 18, 20),
+        content = rgb(31, 19, 22), surface = rgb(44, 27, 31), surfaceHover = rgb(56, 35, 40),
+        rowHover = rgb(37, 23, 26), input = rgb(17, 10, 12), popup = rgb(38, 23, 27),
+        switchOff = rgb(72, 46, 52), text = rgb(250, 234, 236), sub = rgb(192, 152, 158),
+        muted = rgb(140, 104, 110),
+    },
 }
 THEME_PALETTES.Custom = THEME_PALETTES.Dark
 THEME_PALETTES.Rainbow = THEME_PALETTES.Dark
@@ -150,6 +171,24 @@ local function paletteKeyOf(col)
     return nil
 end
 
+local function bindPalette(obj, prop, key)
+    if not obj or not prop or not key then
+        return
+    end
+    local list = COLOR_BINDINGS[obj]
+    if not list then
+        list = {}
+        COLOR_BINDINGS[obj] = list
+    end
+    for _, b in ipairs(list) do
+        if b.prop == prop then
+            b.key = key
+            return
+        end
+    end
+    list[#list + 1] = { prop = prop, key = key }
+end
+
 local function applyTheme(name)
     local pal = THEME_PALETTES[name] or THEME_PALETTES.Dark
     for k in pairs(C) do
@@ -157,11 +196,13 @@ local function applyTheme(name)
             C[k] = pal[k]
         end
     end
-    for obj, b in pairs(COLOR_BINDINGS) do
+    for obj, list in pairs(COLOR_BINDINGS) do
         if obj and obj.Parent then
-            pcall(function()
-                obj[b.prop] = C[b.key]
-            end)
+            for _, b in ipairs(list) do
+                pcall(function()
+                    obj[b.prop] = C[b.key]
+                end)
+            end
         else
             COLOR_BINDINGS[obj] = nil
         end
@@ -360,6 +401,22 @@ function UILibrary:AddLocale(code, map)
     end
 end
 
+function UILibrary:GetPalette()
+    return C
+end
+
+function UILibrary:GetThemeColor(key)
+    return C[key]
+end
+
+function UILibrary:BindTheme(obj, prop, key)
+    if obj and prop and key and C[key] then
+        bindPalette(obj, prop, key)
+        obj[prop] = C[key]
+    end
+    return obj
+end
+
 -- =========================================================================
 -- instance helpers
 -- =========================================================================
@@ -370,7 +427,7 @@ local function mk(class, props, parent)
         if typeof(v) == "Color3" then
             local key = paletteKeyOf(v)
             if key then
-                COLOR_BINDINGS[o] = { prop = k, key = key }
+                bindPalette(o, k, key)
             end
         end
     end
@@ -1243,6 +1300,16 @@ local function buildDropdown(tab, opts)
             closePopup(win)
             return
         end
+        if opts.GetOptions then
+            local fresh = normalizeOptions(opts.GetOptions())
+            if #fresh > 0 then
+                options = fresh
+                if not multi and not table.find(options, selected) then
+                    selected = options[1]
+                end
+                paint()
+            end
+        end
         placePopup(win, row, #options, multi and 34 or 0)
         if #options == 0 then
             mk("TextLabel", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Text = win:_t("No options"), Font = FONT, TextSize = 12, TextColor3 = C.muted, ZIndex = 62, LayoutOrder = 1 }, win._popup)
@@ -1905,6 +1972,11 @@ local function buildColorPicker(tab, opts)
     local swatch = mk("Frame", { Size = UDim2.fromOffset(44, 20), Position = UDim2.new(1, -54, 0.5, -10), BackgroundColor3 = DEFAULT_ACCENT, BorderSizePixel = 0, ZIndex = 2 }, row)
     round(swatch, 5)
     mk("UIStroke", { Color = C.white, Transparency = 0.85, Thickness = 1 }, swatch)
+    if opts.Flag == "__accent_hex" then
+        win:_bindAccent(function(c)
+            swatch.BackgroundColor3 = c
+        end)
+    end
     local color = DEFAULT_ACCENT
     local api = {}
     local function apply(c, fire)
@@ -2102,8 +2174,12 @@ local function buildSettings(win)
         if v == "Select..." or not v then
             return
         end
-        win._pendingConfig = v
-        win:Notify({ Title = "Config", Text = "Selected: " .. v .. " - press Load Config", Type = "Info" })
+        if win._suppressSave then
+            return
+        end
+        win:SelectConfig(v)
+        win:_refreshConfigControls()
+        win:Notify({ Title = "Config", Text = "Active: " .. v, Type = "Info" })
     end })
     tab:AddToggle({ Text = "Auto Save", Default = true, Flag = "__autosave", Callback = function()
         win:_applyBuiltins()
@@ -2174,10 +2250,10 @@ local function createWindow(title, opts)
     local autoLoad = entry.autoLoad ~= false
     local skipLoad = opts.SkipAutoLoad == true
     local configName = opts.ConfigName
-    if configName == nil then
-        configName = entry.active or title
-    elseif configName == false then
+    if configName == false then
         configName = nil
+    else
+        configName = entry.active or configName or title
     end
 
     local pg = lp:FindFirstChild("PlayerGui") or lp:WaitForChild("PlayerGui", 15)
@@ -2243,6 +2319,7 @@ local function createWindow(title, opts)
         _accent = DEFAULT_ACCENT,
         _accentBindings = {},
         _popupBindings = {},
+        _themeHooks = {},
         _sensitive = {},
         _toasts = {},
         _capturing = nil,
@@ -2334,6 +2411,20 @@ local function createWindow(title, opts)
             self:_applyAccent(c)
         end
     end
+    function win:BindAccentProp(obj, prop)
+        if obj and prop then
+            self:_bindAccent(function(c)
+                obj[prop] = c
+            end)
+        end
+        return obj
+    end
+    function win:OnThemeChange(fn)
+        if type(fn) == "function" then
+            table.insert(self._themeHooks, fn)
+            pcall(fn, self._accent)
+        end
+    end
     function win:_closePopup()
         closePopup(self)
     end
@@ -2363,15 +2454,28 @@ local function createWindow(title, opts)
         return rec
     end
     function win:_applyConfigData(data)
-        for k, v in pairs(data) do
-            self._flags[k] = v
+        local managed = {}
+        for _, key in ipairs({ "__configname", "__configlist", "__autoload" }) do
+            managed[key] = self._flags[key]
         end
+        local fresh = {}
+        for k, v in pairs(data) do
+            fresh[k] = v
+        end
+        for k, v in pairs(managed) do
+            fresh[k] = v
+        end
+        self._flags = fresh
         -- pass 1: sync visuals silently (no callbacks, no autosave)
         self:_suppressed(function()
             for flag, rec in pairs(self._components) do
-                if self._flags[flag] ~= nil then
+                local val = self._flags[flag]
+                if val == nil and tostring(flag):sub(1, 2) ~= "__" then
+                    val = rec.default
+                end
+                if val ~= nil then
                     pcall(function()
-                        rec.api.Set(self._flags[flag], true)
+                        rec.api.Set(val, true)
                     end)
                 end
             end
@@ -2402,6 +2506,9 @@ local function createWindow(title, opts)
         self:_applyBuiltins()
     end
     function win:_updateIndex()
+        if not self._configName then
+            return
+        end
         local idx = readIndex()
         local e = type(idx[self.Title]) == "table" and idx[self.Title] or {}
         e.active = self._configName
@@ -2488,7 +2595,11 @@ local function createWindow(title, opts)
         if not n then
             return false
         end
-        return writeConfigFile(n, configPayload(self._flags))
+        local ok = writeConfigFile(n, configPayload(self._flags))
+        if ok and n == self._configName then
+            self:_updateIndex()
+        end
+        return ok
     end
     function win:ResetConfig()
         self:_suppressed(function()
@@ -2529,7 +2640,12 @@ local function createWindow(title, opts)
         if type(data) ~= "table" then
             return false
         end
+        self._configName = n
+        self._pendingConfig = nil
+        self._flags["__configname"] = n
+        self:_updateIndex()
         self:_applyConfigData(data)
+        self:_refreshConfigControls()
         return true
     end
     function win:ExportConfig()
@@ -2707,7 +2823,7 @@ local function createWindow(title, opts)
     local content = mk("Frame", { Name = "Content", Position = UDim2.fromOffset(152, TOP_Y), Size = UDim2.new(0, 400, 1, -(TOP_Y + 12)), BackgroundColor3 = C.content, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 1 }, frame)
     round(content, 8)
     border(content, 0.93)
-    local popup = mk("ScrollingFrame", { Name = "Popup", Visible = false, BackgroundColor3 = C.popup, ZIndex = 60, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = Color3.fromRGB(70, 76, 92), AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Size = UDim2.fromOffset(160, 120), ClipsDescendants = true }, frame)
+    local popup = mk("ScrollingFrame", { Name = "Popup", Visible = false, BackgroundColor3 = C.popup, ZIndex = 60, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = C.switchOff, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Size = UDim2.fromOffset(160, 120), ClipsDescendants = true }, frame)
     round(popup, 8)
     mk("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, popup)
     mk("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4) }, popup)
@@ -3080,7 +3196,7 @@ local function createWindow(title, opts)
         self:_bindAccent(function(c)
             bar.BackgroundColor3 = c
         end)
-        local page = mk("ScrollingFrame", { Name = "Page_" .. name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = Color3.fromRGB(70, 76, 92), AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Visible = false, ZIndex = 1 }, content)
+        local page = mk("ScrollingFrame", { Name = "Page_" .. name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = C.switchOff, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Visible = false, ZIndex = 1 }, content)
         mk("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, page)
         mk("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10) }, page)
         btn.MouseEnter:Connect(function()
@@ -3125,7 +3241,7 @@ local function createWindow(title, opts)
                 local g = mk("ScreenGui", { Name = "UILibrary_Perf", DisplayOrder = 80, ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, self._pg)
                 g:SetAttribute("UILibraryOwned", true)
                 g:SetAttribute("UILibraryOwner", TOKEN)
-                local pill = mk("Frame", { Size = UDim2.fromOffset(132, 24), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8), BackgroundColor3 = Color3.fromRGB(24, 26, 33), BackgroundTransparency = 0.04, BorderSizePixel = 0 }, g)
+                local pill = mk("Frame", { Size = UDim2.fromOffset(132, 24), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8), BackgroundColor3 = C.popup, BackgroundTransparency = 0.04, BorderSizePixel = 0 }, g)
                 round(pill, 6)
                 border(pill, 0.88)
                 local lbl = mk("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "FPS --   ·   -- ms", Font = FONT, TextSize = 11, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Center }, pill)
@@ -3220,6 +3336,9 @@ local function createWindow(title, opts)
             self:_setLocale(loc)
         end
         self:_refreshAccent()
+        for _, fn in ipairs(self._themeHooks) do
+            pcall(fn, self._accent)
+        end
         self:_applyStreamProof()
         self:_setPerfVisible(self._flags["__perf"] ~= false)
         self:_applyNametag()
@@ -3272,6 +3391,7 @@ local function createWindow(title, opts)
         self._toasts = {}
         self._accentBindings = {}
         self._popupBindings = {}
+        self._themeHooks = {}
         self._components = {}
         self._sensitive = {}
         self._texts = {}
