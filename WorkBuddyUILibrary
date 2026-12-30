@@ -1315,7 +1315,7 @@ local function buildDropdown(tab, opts)
         paint()
     end
     row.MouseButton1Click:Connect(function()
-        if win._popup.Visible and win._popup:GetAttribute("Owner") == row then
+        if win._popup and win._popup.Visible and win._popup:GetAttribute("Owner") == row then
             closePopup(win)
             return
         end
@@ -2941,52 +2941,108 @@ local function createWindow(title, opts)
     win._minimized = false
     win._fullH = H
     function win:SetMinimized(on)
-        if self._destroyed or self._minimized == on then
+        if self._destroyed then
             return
         end
         on = on and true or false
+        if self._minimized == on then
+            return
+        end
         self._minimized = on
-        pcall(function()
-            self:_closePopup()
+        local okAll, errAll = pcall(function()
+            local f = self._frame
+            if not f then
+                error("main frame missing")
+            end
+            pcall(function()
+                self:_closePopup()
+            end)
+            -- resolve live children by name: never rely on captured locals that an
+            -- executor may have dropped or replaced (prevents index nil with 'Visible')
+            local sd = f:FindFirstChild("Sidebar")
+            local ct = f:FindFirstChild("Content")
+            local gp = f:FindFirstChild("ResizeGrip")
+            local tb = f:FindFirstChild("TitleBar")
+            local mb = minBtn
+            if not mb or not mb.Parent then
+                for _, d in ipairs(f:GetChildren()) do
+                    if d:IsA("TextButton") and d.Size and d.Size.X.Offset == 26
+                        and (d.Text == "–" or d.Text == "+") then
+                        mb = d
+                        break
+                    end
+                end
+            end
+            local targetW = self._W or W
+            if on then
+                -- remember real expanded height before collapsing
+                if self._H and self._H > MIN_H then
+                    self._fullH = self._H
+                end
+                if sd then sd.Visible = false end
+                if ct then ct.Visible = false end
+                if gp then gp.Visible = false end
+                if tb then
+                    tb.Position = UDim2.fromOffset(8, 8)
+                    tb.Size = UDim2.new(1, -74, 0, 38)
+                end
+                if mb then mb.Text = "+" end
+                tween(f, 0.24, { Size = UDim2.fromOffset(targetW, MIN_H) }, Enum.EasingStyle.Quad)
+                if self._shadow then
+                    tween(self._shadow, 0.24, { Size = UDim2.fromOffset(targetW, MIN_H) }, Enum.EasingStyle.Quad)
+                end
+            else
+                local targetH = self._fullH or self._H or H
+                if targetH < MIN_H + 10 then
+                    targetH = H
+                end
+                if sd then sd.Visible = true end
+                if ct then ct.Visible = true end
+                if gp then gp.Visible = true end
+                if mb then mb.Text = "–" end
+                -- rebuild the full layout first, then grow the frame from the collapsed height
+                applyLayout(targetW, targetH)
+                f.Size = UDim2.fromOffset(targetW, MIN_H)
+                if self._shadow then
+                    self._shadow.Size = UDim2.fromOffset(targetW, MIN_H)
+                end
+                tween(f, 0.28, { Size = UDim2.fromOffset(targetW, targetH) }, Enum.EasingStyle.Quad)
+                if self._shadow then
+                    tween(self._shadow, 0.28, { Size = UDim2.fromOffset(targetW, targetH) }, Enum.EasingStyle.Quad)
+                end
+            end
+            -- safety net: force exact size in case an executor's TweenService stalls
+            local wantedW, wantedH = targetW, on and MIN_H or (self._fullH or H)
+            task.delay(on and 0.32 or 0.36, function()
+                if not self._destroyed and self._minimized == on and f.Parent then
+                    f.Size = UDim2.fromOffset(wantedW, wantedH)
+                    if self._shadow then
+                        self._shadow.Size = UDim2.fromOffset(wantedW, wantedH)
+                    end
+                end
+            end)
         end)
-        if on then
-            -- remember real expanded height before collapsing
-            if self._H and self._H > MIN_H then
-                self._fullH = self._H
-            end
-            local targetW = self._W or W
-            sidebar.Visible = false
-            if content then
-                content.Visible = false
-            end
-            if grip then
-                grip.Visible = false
-            end
-            titleBar.Position = UDim2.fromOffset(8, 8)
-            titleBar.Size = UDim2.new(1, -74, 0, 38)
-            minBtn.Text = "+"
-            tween(frame, 0.24, { Size = UDim2.fromOffset(targetW, MIN_H) }, Enum.EasingStyle.Quad)
-            tween(shadow, 0.24, { Size = UDim2.fromOffset(targetW, MIN_H) }, Enum.EasingStyle.Quad)
-        else
-            local targetW = self._W or W
-            local targetH = self._fullH or self._H or H
-            if targetH < MIN_H + 10 then
-                targetH = H
-            end
-            sidebar.Visible = true
-            if content then
-                content.Visible = true
-            end
-            if grip then
-                grip.Visible = true
-            end
-            minBtn.Text = "–"
-            -- rebuild the full layout first, then grow the frame from the collapsed height
-            applyLayout(targetW, targetH)
-            frame.Size = UDim2.fromOffset(targetW, MIN_H)
-            shadow.Size = UDim2.fromOffset(targetW, MIN_H)
-            tween(frame, 0.28, { Size = UDim2.fromOffset(targetW, targetH) }, Enum.EasingStyle.Quad)
-            tween(shadow, 0.28, { Size = UDim2.fromOffset(targetW, targetH) }, Enum.EasingStyle.Quad)
+        if not okAll then
+            -- never leave a half-collapsed / broken UI: restore every element explicitly
+            self._minimized = false
+            pcall(function()
+                local f = self._frame
+                local sd = f and f:FindFirstChild("Sidebar")
+                local ct = f and f:FindFirstChild("Content")
+                local gp = f and f:FindFirstChild("ResizeGrip")
+                local tb = f and f:FindFirstChild("TitleBar")
+                if sd then sd.Visible = true end
+                if ct then ct.Visible = true end
+                if gp then gp.Visible = true end
+                local w = self._W or W
+                local h = self._fullH or H
+                if tb then
+                    tb.Position = UDim2.fromOffset(152, 8)
+                    tb.Size = UDim2.new(0, math.max(w - 188, 80), 0, 38)
+                end
+                if f then f.Size = UDim2.fromOffset(w, h) end
+                if self._shadow then self._shadow.Size = UDim2.fromOffset(w, h) end
+            end)
         end
     end
     function win:Minimize()
@@ -3738,8 +3794,23 @@ local function createWindow(title, opts)
         end
     end)
 
-    -- universal Anti AFK (works in any Roblox game): click + tiny forward tap (<1 stud)
+    -- universal Anti AFK (works in any Roblox game)
+    -- Mobile: synthetic keyboard / CaptureController pulses make Roblox switch input mode
+    -- and hide the touch thumbstick + jump button, so NEVER send them on touch devices.
+    -- Only pulse on lp.Idled (when the player is truly idle, not while moving/jumping).
+    local touchDevice = UserInputService.TouchEnabled == true
     local function antiAfkPulse()
+        if touchDevice then
+            pcall(function()
+                local vu = game:GetService("VirtualUser")
+                local cam = workspace.CurrentCamera
+                local cf = cam and cam.CFrame or CFrame.new()
+                vu:Button2Down(Vector2.new(0, 0), cf)
+                task.wait(0.05)
+                vu:Button2Up(Vector2.new(0, 0), cf)
+            end)
+            return
+        end
         local ok = pcall(function()
             local vu = game:GetService("VirtualUser")
             vu:CaptureController()
@@ -3762,28 +3833,32 @@ local function createWindow(title, opts)
     end
     local okIdle, idleConn = pcall(function()
         return lp and lp.Idled and lp.Idled:Connect(function()
-            antiAfkPulse()
+            if win._flags["__anti_afk"] ~= false then
+                antiAfkPulse()
+            end
         end)
     end)
     if okIdle and idleConn then
         table.insert(win._conns, idleConn)
     end
-    task.spawn(function()
-        local lastPulse = os.clock()
-        while not win._destroyed do
-            task.wait(0.5)
-            if win._destroyed then
-                break
-            end
-            if win._flags["__anti_afk"] ~= false then
-                local now = os.clock()
-                if now - lastPulse >= 12 then
-                    lastPulse = now
-                    antiAfkPulse()
+    if not touchDevice then
+        task.spawn(function()
+            local lastPulse = os.clock()
+            while not win._destroyed do
+                task.wait(0.5)
+                if win._destroyed then
+                    break
+                end
+                if win._flags["__anti_afk"] ~= false then
+                    local now = os.clock()
+                    if now - lastPulse >= 12 then
+                        lastPulse = now
+                        antiAfkPulse()
+                    end
                 end
             end
-        end
-    end)
+        end)
+    end
 
     -- mobile toggle button
     if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
