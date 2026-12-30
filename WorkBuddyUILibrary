@@ -3509,7 +3509,7 @@ local function createWindow(title, opts)
                 local g = mk("ScreenGui", { Name = "UILibrary_Perf", DisplayOrder = 80, ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, self._pg)
                 g:SetAttribute("UILibraryOwned", true)
                 g:SetAttribute("UILibraryOwner", TOKEN)
-                local card = mk("Frame", { Name = "PerfCard", Size = UDim2.fromOffset(156, 34), Position = UDim2.fromOffset(14, 14), BackgroundColor3 = C.popup, BackgroundTransparency = 0.02, BorderSizePixel = 0 }, g)
+                local card = mk("Frame", { Name = "PerfCard", Size = UDim2.fromOffset(156, 34), Position = UDim2.fromOffset(14, 44), BackgroundColor3 = C.popup, BackgroundTransparency = 0.02, BorderSizePixel = 0 }, g)
                 round(card, 8)
                 border(card, 0.84)
                 UILibrary:BindTheme(card, "BackgroundColor3", "popup")
@@ -3860,16 +3860,8 @@ local function createWindow(title, opts)
         end)
     end
 
-    -- mobile toggle button
-    if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
-        local mb = mk("TextButton", { Size = UDim2.fromOffset(48, 48), Position = UDim2.new(1, -60, 0.5, 0), BackgroundColor3 = C.surface, Text = "UI", Font = FONT_BOLD, TextSize = 12, TextColor3 = C.text, AutoButtonColor = false, ZIndex = 5 }, gui)
-        round(mb, 10)
-        border(mb, 0.88)
-        mb.MouseButton1Click:Connect(function()
-            win:Toggle()
-        end)
-    end
-
+    -- No built-in "UI" toggle button: the host script's draggable MURSHD button
+    -- is the single floating toggle on both mobile and PC.
     WINDOWS[title] = win
 
     -- built-in settings (theme / rainbow / stream-proof / perf / keybind / nametag / config)
