@@ -1046,7 +1046,7 @@ local function buildToggle(tab, opts)
     state = (saved ~= nil) and (saved == true) or (opts.Default == true)
     paint(state, false)
     if opts.Flag then
-        win._components[opts.Flag] = { api = api, default = opts.Default == true, kind = "toggle" }
+        win:_registerComponent(opts.Flag, { api = api, default = opts.Default == true, kind = "toggle" })
     end
     if saved ~= nil and opts.Callback then
         task.defer(function()
@@ -1145,7 +1145,7 @@ local function buildSlider(tab, opts)
     value = math.clamp(init, min, max)
     paint()
     if opts.Flag then
-        win._components[opts.Flag] = { api = api, default = math.clamp(tonumber(opts.Default) or min, min, max), kind = "slider" }
+        win:_registerComponent(opts.Flag, { api = api, default = math.clamp(tonumber(opts.Default) or min, min, max), kind = "slider" })
     end
     if saved ~= nil and opts.Callback then
         task.defer(function()
@@ -1385,7 +1385,7 @@ local function buildDropdown(tab, opts)
         local def = saved ~= nil and saved or opts.Default or {}
         selected = normalizeMulti(def)
         if opts.Flag then
-            win._components[opts.Flag] = { api = api, default = normalizeMulti(opts.Default or {}), kind = "dropdown" }
+            win:_registerComponent(opts.Flag, { api = api, default = normalizeMulti(opts.Default or {}), kind = "dropdown" })
         end
     else
         local def = saved ~= nil and saved or opts.Default
@@ -1394,7 +1394,7 @@ local function buildDropdown(tab, opts)
         end
         selected = def
         if opts.Flag then
-            win._components[opts.Flag] = { api = api, default = opts.Default ~= nil and opts.Default or options[1], kind = "dropdown" }
+            win:_registerComponent(opts.Flag, { api = api, default = opts.Default ~= nil and opts.Default or options[1], kind = "dropdown" })
         end
     end
     paint()
@@ -1454,7 +1454,7 @@ local function buildTextBox(tab, opts)
         return box.Text
     end
     if opts.Flag then
-        win._components[opts.Flag] = { api = api, default = defaultText, kind = "textbox" }
+        win:_registerComponent(opts.Flag, { api = api, default = defaultText, kind = "textbox" })
     end
     if saved ~= nil and opts.Callback then
         task.defer(function()
@@ -1522,7 +1522,7 @@ local function buildKeybind(tab, opts)
     end
     paint(false)
     if opts.Flag then
-        win._components[opts.Flag] = { api = api, default = normalizeKey(opts.Default or "None"), kind = "keybind" }
+        win:_registerComponent(opts.Flag, { api = api, default = normalizeKey(opts.Default or "None"), kind = "keybind" })
     end
     if saved ~= nil and opts.Callback then
         task.defer(function()
@@ -1673,7 +1673,7 @@ local function buildStat(tab, opts)
     end
     api.Set(value, true)
     if opts.Flag then
-        win._components[opts.Flag] = { api = api, default = opts.Value, kind = "stat" }
+        win:_registerComponent(opts.Flag, { api = api, default = opts.Value, kind = "stat" })
     end
     allowColon(api)
     return api
@@ -1741,7 +1741,7 @@ local function buildProgress(tab, opts)
     value = math.clamp(tonumber(saved) or def, min, max)
     paint()
     if opts.Flag then
-        win._components[opts.Flag] = { api = api, default = def, kind = "progress" }
+        win:_registerComponent(opts.Flag, { api = api, default = def, kind = "progress" })
     end
     if saved ~= nil and opts.Callback then
         task.defer(function()
@@ -2008,7 +2008,7 @@ local function buildColorPicker(tab, opts)
     local init = parseColor(saved) or defC
     apply(init, false)
     if opts.Flag then
-        win._components[opts.Flag] = { api = api, default = toHex(defC), kind = "colorpicker" }
+        win:_registerComponent(opts.Flag, { api = api, default = toHex(defC), kind = "colorpicker" })
     end
     if saved ~= nil and opts.Callback then
         task.defer(function()
@@ -2268,6 +2268,7 @@ local function createWindow(title, opts)
         _pickerOwner = nil,
         _pickerState = nil,
         _components = {},
+        _componentOrder = {},
         _tabs = {},
         _tabsByName = {},
         _order = 0,
@@ -2388,6 +2389,52 @@ local function createWindow(title, opts)
             end
         end)
     end
+    function win:_registerComponent(flag, rec)
+        self._components[flag] = rec
+        if flag then
+            self._componentOrder[#self._componentOrder + 1] = flag
+        end
+        return rec
+    end
+    function win:_applyConfigData(data)
+        for k, v in pairs(data) do
+            self._flags[k] = v
+        end
+        -- pass 1: sync visuals silently (no callbacks, no autosave)
+        self:_suppressed(function()
+            for flag, rec in pairs(self._components) do
+                if self._flags[flag] ~= nil then
+                    pcall(function()
+                        rec.api.Set(self._flags[flag], true)
+                    end)
+                end
+            end
+        end)
+        -- pass 2: fire callbacks in creation order so the script applies saved values to the game
+        local done = {}
+        local function fire(flag, rec)
+            if rec and self._flags[flag] ~= nil and tostring(flag):sub(1, 2) ~= "__" then
+                pcall(function()
+                    rec.api.Set(self._flags[flag])
+                end)
+            end
+        end
+        for _, flag in ipairs(self._componentOrder) do
+            done[flag] = true
+            fire(flag, self._components[flag])
+        end
+        for flag, rec in pairs(self._components) do
+            if not done[flag] then
+                fire(flag, rec)
+            end
+        end
+        local sz = self._flags["__size"]
+        if type(sz) == "table" and sz.X and sz.Y and applyLayout then
+            applyLayout(math.clamp(tonumber(sz.X) or self._W, 380, 1400), math.clamp(tonumber(sz.Y) or self._H, 260, 900))
+            resize()
+        end
+        self:_applyBuiltins()
+    end
     function win:_updateIndex()
         local idx = readIndex()
         local e = type(idx[self.Title]) == "table" and idx[self.Title] or {}
@@ -2503,12 +2550,22 @@ local function createWindow(title, opts)
         return writeConfigFile(n, configPayload(self._flags))
     end
     function win:ResetConfig()
-        for flag, rec in pairs(self._components) do
-            local ok = pcall(function()
-                rec.api.Set(rec.default, true)
-            end)
-            if ok then
-                self._flags[flag] = rec.default
+        self:_suppressed(function()
+            for flag, rec in pairs(self._components) do
+                local ok = pcall(function()
+                    rec.api.Set(rec.default, true)
+                end)
+                if ok then
+                    self._flags[flag] = rec.default
+                end
+            end
+        end)
+        for _, flag in ipairs(self._componentOrder) do
+            local rec = self._components[flag]
+            if rec and tostring(flag):sub(1, 2) ~= "__" then
+                pcall(function()
+                    rec.api.Set(rec.default)
+                end)
             end
         end
         self._flags["__size"] = nil
@@ -2531,22 +2588,7 @@ local function createWindow(title, opts)
         if type(data) ~= "table" then
             return false
         end
-        for k, v in pairs(data) do
-            self._flags[k] = v
-        end
-        for flag, rec in pairs(self._components) do
-            if self._flags[flag] ~= nil then
-                pcall(function()
-                    rec.api.Set(self._flags[flag], true)
-                end)
-            end
-        end
-        local sz = self._flags["__size"]
-        if type(sz) == "table" and sz.X and sz.Y and applyLayout then
-            applyLayout(math.clamp(tonumber(sz.X) or self._W, 380, 1400), math.clamp(tonumber(sz.Y) or self._H, 260, 900))
-            resize()
-        end
-        self:_applyBuiltins()
+        self:_applyConfigData(data)
         return true
     end
     function win:ExportConfig()
@@ -2562,22 +2604,7 @@ local function createWindow(title, opts)
         if not ok or type(data) ~= "table" then
             return false
         end
-        for k, v in pairs(data) do
-            self._flags[k] = v
-        end
-        for flag, rec in pairs(self._components) do
-            if self._flags[flag] ~= nil then
-                pcall(function()
-                    rec.api.Set(self._flags[flag], true)
-                end)
-            end
-        end
-        local sz = self._flags["__size"]
-        if type(sz) == "table" and sz.X and sz.Y and applyLayout then
-            applyLayout(math.clamp(tonumber(sz.X) or self._W, 380, 1400), math.clamp(tonumber(sz.Y) or self._H, 260, 900))
-            resize()
-        end
-        self:_applyBuiltins()
+        self:_applyConfigData(data)
         self:SaveConfig()
         return true
     end
