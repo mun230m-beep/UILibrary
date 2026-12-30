@@ -39,6 +39,7 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
+local TeleportService = game:GetService("TeleportService")
 
 local lp = Players.LocalPlayer
 
@@ -328,6 +329,11 @@ local LOCALES = {
         ["Rainbow Accent"] = "لون قوس قزح",
         ["Show FPS & Ping"] = "عرض FPS والبنق",
         ["Anti AFK"] = "منع الخروج AFK",
+        ["Server"] = "السيرفر",
+        ["Join Small Server"] = "دخول سيرفر قليل اللاعبين",
+        ["Server Hop"] = "تغيير السيرفر",
+        ["Rejoin Server"] = "إعادة دخول نفس السيرفر",
+        ["Copy Server Link"] = "نسخ رابط السيرفر",
         ["Interface"] = "الواجهة",
         ["Language"] = "اللغة",
         ["Auto Scale (fit screen)"] = "تحجيم تلقائي (يناسب الشاشة)",
@@ -2186,6 +2192,79 @@ local function buildSettings(win)
     end })
     tab:AddSlider({ Text = "Nametag Size", Min = 10, Max = 36, Default = 16, Step = 1, Flag = "__nametag_size", Callback = function()
         win:_applyBuiltins()
+    end })
+    tab:AddSection({ Text = "Server" })
+    local function fetchServers()
+        local url = "https://games.roblox.com/v1/games/" .. tostring(game.PlaceId) .. "/servers/Public?sortOrder=Asc&limit=100"
+        local ok, raw = pcall(function()
+            if type(game.HttpGet) == "function" then
+                return game:HttpGet(url)
+            end
+            return HttpService:GetAsync(url)
+        end)
+        if not ok or type(raw) ~= "string" then
+            return nil
+        end
+        local okD, data = pcall(function()
+            return HttpService:JSONDecode(raw)
+        end)
+        return (okD and type(data) == "table" and type(data.data) == "table") and data.data or nil
+    end
+    local function hopTo(mode)
+        local servers = fetchServers()
+        if not servers then
+            win:Notify({ Title = "Server", Text = "Could not load server list", Type = "Error" })
+            return
+        end
+        local candidates = {}
+        for _, s in ipairs(servers) do
+            if type(s) == "table" and type(s.id) == "string" and s.id ~= game.JobId
+                and tonumber(s.playing) and tonumber(s.maxPlayers)
+                and s.playing < s.maxPlayers then
+                candidates[#candidates + 1] = s
+            end
+        end
+        if #candidates == 0 then
+            win:Notify({ Title = "Server", Text = "No other open server found", Type = "Warning" })
+            return
+        end
+        local pick
+        if mode == "small" then
+            table.sort(candidates, function(a, b)
+                return tonumber(a.playing) < tonumber(b.playing)
+            end)
+            pick = candidates[1]
+        else
+            pick = candidates[math.random(1, #candidates)]
+        end
+        win:Notify({ Title = "Server", Text = "Joining server (" .. tostring(pick.playing) .. "/" .. tostring(pick.maxPlayers) .. ")...", Type = "Info" })
+        pcall(function()
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, pick.id, lp)
+        end)
+    end
+    tab:AddButton({ Text = "Join Small Server", Callback = function()
+        hopTo("small")
+    end })
+    tab:AddButton({ Text = "Server Hop", Callback = function()
+        hopTo("random")
+    end })
+    tab:AddButton({ Text = "Rejoin Server", Callback = function()
+        pcall(function()
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, lp)
+        end)
+    end })
+    tab:AddButton({ Text = "Copy Server Link", Callback = function()
+        local link = "roblox://placeId=" .. tostring(game.PlaceId) .. "&gameInstanceId=" .. tostring(game.JobId)
+        local ok = pcall(function()
+            if type(setclipboard) == "function" then
+                setclipboard(link)
+            elseif type(Clipboard) == "userdata" and type(Clipboard.Set) == "function" then
+                Clipboard:Set(link)
+            else
+                error("no clipboard")
+            end
+        end)
+        win:Notify({ Title = "Server", Text = ok and "Server link copied" or "Clipboard unavailable", Type = ok and "Success" or "Warning" })
     end })
     tab:AddSection({ Text = "Configuration" })
     local configOptions = win:GetConfigList()
