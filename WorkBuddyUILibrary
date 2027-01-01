@@ -3799,67 +3799,45 @@ local function createWindow(title, opts)
     -- and hide the touch thumbstick + jump button, so NEVER send them on touch devices.
     -- Only pulse on lp.Idled (when the player is truly idle, not while moving/jumping).
     local touchDevice = UserInputService.TouchEnabled == true
-    local function antiAfkPulse()
-        if touchDevice then
-            pcall(function()
-                local vu = game:GetService("VirtualUser")
-                local cam = workspace.CurrentCamera
-                local cf = cam and cam.CFrame or CFrame.new()
-                vu:Button2Down(Vector2.new(0, 0), cf)
-                task.wait(0.05)
-                vu:Button2Up(Vector2.new(0, 0), cf)
-            end)
-            return
-        end
-        local ok = pcall(function()
-            local vu = game:GetService("VirtualUser")
-            vu:CaptureController()
-            vu:ClickButton1(Vector2.new(4, 4))
-        end)
+local function antiAfkPulse()
+    -- مسار VirtualUser (الأساسي - يشتغل على الجوال والكمبيوتر)
+    local ok = pcall(function()
+        local vu = game:GetService("VirtualUser")
+        vu:CaptureController()
+        vu:ClickButton1(Vector2.new(4, 4))
+    end)
+
+    -- احتياطي للكمبيوتر فقط لو VirtualUser فشل
+    if not ok and not touchDevice then
         pcall(function()
             local vim = game:GetService("VirtualInputManager")
-            vim:SendKeyEvent(true, Enum.KeyCode.W, false, game)
-            task.wait(0.04)
-            vim:SendKeyEvent(false, Enum.KeyCode.W, false, game)
-        end)
-        if not ok then
-            pcall(function()
-                local vim = game:GetService("VirtualInputManager")
-                vim:SendMouseButtonEvent(4, 4, 0, true, game, 0)
-                task.wait(0.03)
-                vim:SendMouseButtonEvent(4, 4, 0, false, game, 0)
-            end)
-        end
-    end
-    local okIdle, idleConn = pcall(function()
-        return lp and lp.Idled and lp.Idled:Connect(function()
-            if win._flags["__anti_afk"] ~= false then
-                antiAfkPulse()
-            end
-        end)
-    end)
-    if okIdle and idleConn then
-        table.insert(win._conns, idleConn)
-    end
-    if not touchDevice then
-        task.spawn(function()
-            local lastPulse = os.clock()
-            while not win._destroyed do
-                task.wait(0.5)
-                if win._destroyed then
-                    break
-                end
-                if win._flags["__anti_afk"] ~= false then
-                    local now = os.clock()
-                    if now - lastPulse >= 12 then
-                        lastPulse = now
-                        antiAfkPulse()
-                    end
-                end
-            end
+            vim:SendMouseButtonEvent(4, 4, 0, true, game, 0)
+            task.wait(0.03)
+            vim:SendMouseButtonEvent(4, 4, 0, false, game, 0)
         end)
     end
+end
 
+if win._flags["__anti_afk"] ~= false then
+    task.spawn(function()
+        local INTERVAL = 18 * 60 -- 18 دقيقة
+        local lastPulse = os.clock()
+
+        while not win._destroyed do
+            task.wait(1)
+            if win._destroyed then
+                break
+            end
+            if win._flags["__anti_afk"] ~= false then
+                local now = os.clock()
+                if now - lastPulse >= INTERVAL then
+                    lastPulse = now
+                    antiAfkPulse()
+                end
+            end
+        end
+    end)
+end
     -- No built-in "UI" toggle button: the host script's draggable MURSHD button
     -- is the single floating toggle on both mobile and PC.
     WINDOWS[title] = win
